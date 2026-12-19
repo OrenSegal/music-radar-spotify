@@ -1,30 +1,42 @@
 # Music Radar Spotify
 
-Automatically builds and maintains **two Spotify playlists** from indie music publications:
+Automatically builds and maintains **three Spotify playlists** from indie/alternative music publications, MusicBrainz, and Spotify:
 
 1. **Daily New Releases Radar** — Scans 9 publications every day and adds new singles/tracks/albums while **exempting compilations, reissues, and articles about old releases**.
-2. **Weekly Best & Most Mentioned** — Runs once a week, ranks the past 7 days of non-exempt releases by **cross-site mention count + editorial acclaim** (Best New Album/Track, Album of the Week/Day, Song of the Day, review scores), and updates the playlist with the top picks.
+2. **Friday Midnight: Top Anticipated Albums** — Runs every **Friday at 00:00 (midnight) Tel Aviv time (`Asia/Jerusalem`)** and selects the **top 15 anticipated new studio albums** (combining press buzz, MusicBrainz New Music Friday indie/alternative studio albums, and Spotify New Releases). Adds **1 track per album**: the **most-listened (highest Spotify popularity) track** via a batched `GET /tracks?ids=...` lookup.
+3. **Weekly Best & Most Mentioned** — Runs every **Friday at 07:00 AM Tel Aviv time (`Asia/Jerusalem`)**, ranks the past 7 days of non-exempt releases by **cross-site mention count + editorial acclaim** (*Best New Album/Track*, *Album of the Week/Day*, *Song of the Day*, review scores), and updates the playlist with the top picks (default 25).
 
-## Monitored Publications (9 unique)
+## Sources
+
+### Music Publications (9 unique)
 
 - Pitchfork (Album Reviews, Track Reviews, Best New Albums, Best New Tracks)
 - Stereogum (Main Feed + Album of the Week)
 - Consequence (Music + Album Reviews)
 - NPR Music (*All Songs Considered* / *New Music Friday*)
 - Gorilla vs. Bear
-- Bandcamp Daily (*Album of the Day* HTML parser)
+- Bandcamp Daily (*Album of the Day* — see note below)
 - Paste Magazine (Music)
 - The Line of Best Fit
 - KEXP (`/read/` HTML parser)
 
-*(Note: Bandcamp Daily appeared twice in your original list and is deduplicated once in `config/feeds.json`.)*
+### Additional Release Sources (for Friday Midnight Top Anticipated Albums)
+
+- **MusicBrainz Official API** (optional enrichment, no API key required) — Targets official studio albums releasing around New Music Friday tagged with `indie`, `alternative`, `indie rock`, `indie pop`, `alternative rock`, `post-punk`, `shoegaze`, `dream pop`, or `art pop`. Excludes compilations, live albums, soundtracks, remixes, DJ-mixes, mixtapes, spoken word, demos, interviews, and audiobooks. Gracefully skips if MusicBrainz rate-limits (`HTTP 503`).
+- **Spotify New Releases API** (`GET /browse/new-releases`) — Albums only, filtered against compilations and old reissues.
+
+### Source Notes
+
+- **Bandcamp Daily**: `daily.bandcamp.com` serves a client-rendered stub to simple automated HTTP requests, so it currently returns 0 items unless you plug in an RSS bridge URL in `config/feeds.json`.
+- **NPR Music**: Uses the live `https://feeds.npr.org/510019/podcast.xml` (*All Songs Considered* / *New Music Friday*) feed because the legacy `feeds.npr.org/1039/rss.xml` returns `HTTP 403` from cloud IPs.
+- **Album of the Year (`albumoftheyear.org`)**: Blocks automated HTTP requests with `HTTP 403 Forbidden` and has no public API, so it is not included directly.
 
 ## Exemption Rules
 
 Configured in `config/filters.json` and double-checked against Spotify's API metadata:
 
 - **Compilations**: `Various Artists`, `compilation`, `anthology`, `greatest hits`, `box set`, `soundtrack`, `OST`, `tribute album`, `b-sides & rarities`, plus Spotify `album_type == "compilation"`.
-- **Old Releases / Reissues**: `reissue`, `remaster`, `anniversary`, `deluxe reissue`, `archival`, `from the vault`, `previously unreleased`, `retrospective`, `throwback`, `Sunday Review`, `turns 10/20/25/...`, old-year references, plus Spotify `release_date` older than `max_release_age_days` (default 45 days for daily, 60 days for weekly).
+- **Old Releases / Reissues**: `reissue`, `remaster`, `anniversary`, `deluxe reissue`, `archival`, `from the vault`, `previously unreleased`, `retrospective`, `throwback`, `Sunday Review`, `turns 10/20/25/...`, old-year references, plus Spotify `release_date` older than `max_release_age_days` (default 45 days for daily, 60 days for weekly, 14 days for Friday midnight anticipated albums).
 - **Non-Release Articles**: tour announcements, festival lineups, tickets, podcasts, interviews, live/concert reviews, obituaries, lawsuits, gift guides, merch.
 
 ## Setup
@@ -43,6 +55,7 @@ cp .env.example .env
 PYTHONPATH=src .venv/bin/python -m music_radar.cli scan
 PYTHONPATH=src .venv/bin/python -m music_radar.cli daily --dry-run
 PYTHONPATH=src .venv/bin/python -m music_radar.cli weekly --dry-run --no-fetch
+PYTHONPATH=src .venv/bin/python -m music_radar.cli anticipated --dry-run --no-fetch
 ```
 
 ### 3. Connect Spotify
@@ -61,23 +74,38 @@ PYTHONPATH=src .venv/bin/python -m music_radar.cli weekly --dry-run --no-fetch
    ```bash
    PYTHONPATH=src .venv/bin/python -m music_radar.cli daily
    PYTHONPATH=src .venv/bin/python -m music_radar.cli weekly
+   PYTHONPATH=src .venv/bin/python -m music_radar.cli anticipated
    ```
-   If `SPOTIFY_DAILY_PLAYLIST_ID` / `SPOTIFY_WEEKLY_PLAYLIST_ID` are blank, the script automatically creates both playlists and prints their IDs so you can save them in `.env` or GitHub Secrets.
+   If `SPOTIFY_DAILY_PLAYLIST_ID`, `SPOTIFY_WEEKLY_PLAYLIST_ID`, or `SPOTIFY_ANTICIPATED_PLAYLIST_ID` are blank, the script automatically creates those playlists and prints their IDs so you can save them in `.env` or GitHub Secrets.
 
-### 4. Automate for free with GitHub Actions
+### 4. Automation (Free on GitHub Actions)
 
-Push this folder to a private GitHub repository and add these **Actions secrets**:
+Add these **Actions secrets** in **Settings → Secrets and variables → Actions**:
 - `SPOTIFY_CLIENT_ID`
 - `SPOTIFY_CLIENT_SECRET`
 - `SPOTIFY_REFRESH_TOKEN`
-- `SPOTIFY_DAILY_PLAYLIST_ID`
-- `SPOTIFY_WEEKLY_PLAYLIST_ID`
-- `SPOTIFY_ANTICIPATED_PLAYLIST_ID`
+- `SPOTIFY_DAILY_PLAYLIST_ID` *(optional on first run)*
+- `SPOTIFY_WEEKLY_PLAYLIST_ID` *(optional on first run)*
+- `SPOTIFY_ANTICIPATED_PLAYLIST_ID` *(optional on first run)*
 
-The included workflows run automatically on **GitHub Actions' free tier** (~20–25 minutes/month out of 2,000 free minutes/month on private repos), with pip caching, shallow checkouts, concurrent feed fetching (6 workers), and a `concurrency` guard so state commits never collide:
-- `.github/workflows/daily_playlist.yml` — daily at 14:00 UTC (16:00 IST / 17:00 IDT)
-- `.github/workflows/friday_anticipated.yml` — every **Friday at 00:00 (midnight) Tel Aviv time (`Asia/Jerusalem`)**, DST-aware year-round: top 15 anticipated new albums (1 track each: the **most-listened / highest popularity track** on the album via batched Spotify `/tracks?ids=...` lookup). Combines press buzz, **MusicBrainz indie/alternative studio albums** releasing on New Music Friday (with graceful fallback on rate limits), and Spotify New Releases.
-- `.github/workflows/weekly_best.yml` — every **Friday at 07:00 AM Tel Aviv time (`Asia/Jerusalem`)**, DST-aware year-round (triggers at 04:00 UTC / 05:00 UTC and gates on `TZ=Asia/Jerusalem date +%H == 07`).
+All three workflows run inside **GitHub Actions' free tier** (~20–25 minutes/month out of 2,000 free minutes/month on private repos), with pip caching, shallow checkouts (`fetch-depth: 1`), `timeout-minutes: 5`, concurrent feed fetching (6 workers), and a shared `concurrency` group so state commits never collide:
+
+| Workflow | Schedule | Tel Aviv Time (`Asia/Jerusalem`) |
+| --- | --- | --- |
+| `.github/workflows/daily_playlist.yml` | Daily `14:00 UTC` | 16:00 IST / 17:00 IDT |
+| `.github/workflows/friday_anticipated.yml` | Thu `21:00` & `22:00 UTC` (DST-gated) | **Friday 00:00 (midnight)** year-round |
+| `.github/workflows/weekly_best.yml` | Fri `04:00` & `05:00 UTC` (DST-gated) | **Friday 07:00 AM** year-round |
+
+## Configuration
+
+All tunable settings live in `.env` (see `.env.example`):
+
+- `DAILY_LOOKBACK_HOURS` (default `36`)
+- `MAX_DAILY_ADDITIONS` (default `40`)
+- `WEEKLY_LOOKBACK_DAYS` (default `7`)
+- `WEEKLY_TOP_N` (default `25`)
+- `ANTICIPATED_TOP_N` (default `15`)
+- `ANTICIPATED_LOOKBACK_DAYS` (default `10`)
 
 ## Run Tests
 
