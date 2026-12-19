@@ -4,7 +4,7 @@ Automatically builds and maintains **three Spotify playlists** from indie/altern
 
 1. **Daily New Releases Radar** — Scans 9 publications every day and adds new singles/tracks/albums while **exempting compilations, reissues, and articles about old releases**.
 2. **Friday Midnight: Top Anticipated Albums** — Runs every **Friday at 00:00 (midnight) Tel Aviv time (`Asia/Jerusalem`)** and selects the **top 15 anticipated new studio albums** (combining press buzz, MusicBrainz New Music Friday indie/alternative studio albums, and Spotify New Releases). Adds **1 track per album**: the **most-listened (highest Spotify popularity) track** via a batched `GET /tracks?ids=...` lookup.
-3. **Weekly Best & Most Mentioned** — Runs every **Friday at 07:00 AM Tel Aviv time (`Asia/Jerusalem`)**, ranks the past 7 days of non-exempt releases by **cross-site mention count + editorial acclaim** (*Best New Album/Track*, *Album of the Week/Day*, *Song of the Day*, review scores), and updates the playlist with the top picks (default 25).
+3. **Weekly Best & Most Mentioned** — Runs every **Monday at 09:00 AM New York time (`America/New_York`)** so music press has the weekend to publish coverage of Friday releases. Ranks the past 7 days of non-exempt releases by **cross-site mention count + editorial acclaim** (*Best New Album/Track*, *Album of the Week/Day*, *Song of the Day*, review scores), and updates the playlist with the top picks (default 25).
 
 ## Sources
 
@@ -90,11 +90,11 @@ Add these **Actions secrets** in **Settings → Secrets and variables → Action
 
 All three workflows run inside **GitHub Actions' free tier** (~20–25 minutes/month out of 2,000 free minutes/month on private repos), with pip caching, shallow checkouts (`fetch-depth: 1`), `timeout-minutes: 5`, concurrent feed fetching (6 workers), and a shared `concurrency` group so state commits never collide:
 
-| Workflow | Schedule | Tel Aviv Time (`Asia/Jerusalem`) |
+| Workflow | Schedule | Local Target Time |
 | --- | --- | --- |
-| `.github/workflows/daily_playlist.yml` | Daily `14:00 UTC` | 16:00 IST / 17:00 IDT |
-| `.github/workflows/friday_anticipated.yml` | Thu `21:00` & `22:00 UTC` (DST-gated) | **Friday 00:00 (midnight)** year-round |
-| `.github/workflows/weekly_best.yml` | Fri `04:00` & `05:00 UTC` (DST-gated) | **Friday 07:00 AM** year-round |
+| `.github/workflows/daily_playlist.yml` | Daily `14:00 UTC` | 16:00 IST / 17:00 IDT (09:00 EST / 10:00 EDT) |
+| `.github/workflows/friday_anticipated.yml` | Thu `21:00` & `22:00 UTC` (DST-gated) | **Friday 00:00 (midnight) Tel Aviv** (`Asia/Jerusalem`) |
+| `.github/workflows/weekly_best.yml` | Mon `13:00` & `14:00 UTC` (DST-gated) | **Monday 09:00 AM New York** (`America/New_York`) |
 
 ## Configuration
 

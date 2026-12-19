@@ -2,12 +2,12 @@ name: Weekly Best & Most Mentioned Playlist
 
 on:
   schedule:
-    # Friday 07:00 AM Asia/Jerusalem (Tel Aviv):
-    # - 04:00 UTC during IDT (summer, UTC+3)
-    # - 05:00 UTC during IST (winter, UTC+2)
-    # The DST gate below ensures only the 07:00 Tel Aviv run executes.
-    - cron: "0 4 * * 5"
-    - cron: "0 5 * * 5"
+    # Monday 09:00 AM America/New_York:
+    # - 13:00 UTC during EDT (summer, UTC-4)
+    # - 14:00 UTC during EST (winter, UTC-5)
+    # The DST gate below ensures only the Monday 09:00 New York run executes.
+    - cron: "0 13 * * 1"
+    - cron: "0 14 * * 1"
   workflow_dispatch:
 
 concurrency:
@@ -22,18 +22,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Check Tel Aviv time (DST-aware gate for Friday 07:00)
+      - name: Check New York time (DST-aware gate for Monday 09:00)
         id: tz_gate
         if: github.event_name == 'schedule'
         run: |
-          IL_HOUR=$(TZ=Asia/Jerusalem date +%H)
-          IL_DOW=$(TZ=Asia/Jerusalem date +%u)
-          echo "Tel Aviv time: $(TZ=Asia/Jerusalem date) (dow=$IL_DOW hour=$IL_HOUR)"
-          if [ "$IL_DOW" = "5" ] && [ "$IL_HOUR" = "07" ]; then
+          NY_HOUR=$(TZ=America/New_York date +%H)
+          NY_DOW=$(TZ=America/New_York date +%u)
+          echo "New York time: $(TZ=America/New_York date) (dow=$NY_DOW hour=$NY_HOUR)"
+          if [ "$NY_DOW" = "1" ] && [ "$NY_HOUR" = "09" ]; then
             echo "should_run=true" >> "$GITHUB_OUTPUT"
           else
             echo "should_run=false" >> "$GITHUB_OUTPUT"
-            echo "Skipping: not Friday 07:00 in Asia/Jerusalem."
+            echo "Skipping: not Monday 09:00 in America/New_York."
           fi
 
       - name: Checkout repository
