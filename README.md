@@ -72,9 +72,11 @@ Push this folder to a private GitHub repository and add these **Actions secrets*
 - `SPOTIFY_REFRESH_TOKEN`
 - `SPOTIFY_DAILY_PLAYLIST_ID`
 - `SPOTIFY_WEEKLY_PLAYLIST_ID`
+- `SPOTIFY_ANTICIPATED_PLAYLIST_ID`
 
-The included workflows run automatically on **GitHub Actions' free tier** (~15–20 minutes/month out of 2,000 free minutes/month on private repos), with pip caching, shallow checkouts, concurrent feed fetching (6 workers), and a `concurrency` guard so state commits never collide:
+The included workflows run automatically on **GitHub Actions' free tier** (~20–25 minutes/month out of 2,000 free minutes/month on private repos), with pip caching, shallow checkouts, concurrent feed fetching (6 workers), and a `concurrency` guard so state commits never collide:
 - `.github/workflows/daily_playlist.yml` — daily at 14:00 UTC (16:00 IST / 17:00 IDT)
+- `.github/workflows/friday_anticipated.yml` — every **Friday at 00:00 (midnight) Tel Aviv time (`Asia/Jerusalem`)**, DST-aware year-round: top 15 anticipated new albums (1 track each: the **most-listened / highest popularity track** on the album via batched Spotify `/tracks?ids=...` lookup).
 - `.github/workflows/weekly_best.yml` — every **Friday at 07:00 AM Tel Aviv time (`Asia/Jerusalem`)**, DST-aware year-round (triggers at 04:00 UTC / 05:00 UTC and gates on `TZ=Asia/Jerusalem date +%H == 07`).
 
 ## Run Tests

@@ -226,3 +226,112 @@ def run_weekly(settings: AppSettings, dry_run: bool = False, refresh_feeds: bool
         "track_count": len(selected),
         "selected": selected,
     }
+
+
+def _rank_anticipated_album_candidates(articles: list[Article], source_weights: dict[str, float]) -> list[RankedRelease]:
+    """Select non-exempt album/EP candidates from recent press coverage."""
+    album_articles = [a for a in articles if a.release_kind in ("album", "ep", "unknown")]
+    return rank_weekly_releases(album_articles, source_weights=source_weights, top_n=40)
+
+
+def run_anticipated_albums(settings: AppSettings, dry_run: bool = False, refresh_feeds: bool = True) -> dict:
+    """Build the weekly Friday-midnight playlist of top anticipated albums (1 track each: most listened)."""
+    if refresh_feeds:
+        scan_and_store(settings)
+
+    feeds = load_feeds(settings.feeds_path)
+    source_weights = {f.id: f.weight for f in feeds}
+    store = StateStore(settings.db_path)
+
+    since = datetime.now(timezone.utc) - timedelta(days=settings.anticipated_lookback_days)
+    recent_articles = store.get_articles_since(since, include_exempt=False)
+    press_candidates = _rank_anticipated_album_candidates(recent_articles, source_weights)
+
+    spotify = None if dry_run else _build_spotify_client(settings)
+    if spotify is None:
+        return {
+            "mode": "dry_run" if dry_run else "no_spotify_credentials",
+            "articles_considered": len(recent_articles),
+            "anticipated_albums": [
+                {
+                    "artist": r.artist,
+                    "album": r.release_title,
+                    "press_score": r.score,
+                    "mentions": r.mention_count,
+                    "unique_sources": r.unique_sources,
+                    "notable_tags": r.notable_tags,
+                }
+                for r in press_candidates[: settings.anticipated_top_n]
+            ],
+        }
+
+    # Gather albums by ID with optional press score metadata
+    albums_by_id: dict[str, tuple[dict, float, list[str]]] = {}
+
+    for rel in press_candidates:
+        album = spotify.search_album(rel.artist, rel.release_title)
+        if not album or album.get("album_type") == "compilation":
+            continue
+        aid = album.get("id", "")
+        if not aid:
+            continue
+        existing = albums_by_id.get(aid)
+        if existing is None or rel.score > existing[1]:
+            albums_by_id[aid] = (album, rel.score, rel.unique_sources)
+
+    # Supplement with Spotify's official New Releases (albums only)
+    for album in spotify.get_new_release_albums(limit=50):
+        if album.get("album_type") != "album":
+            continue
+        aid = album.get("id", "")
+        if aid and aid not in albums_by_id:
+            albums_by_id[aid] = (album, 0.0, ["Spotify New Releases"])
+
+    scored_tracks: list[tuple[float, dict, list[str], float, object]] = []
+    for aid, (album, press_score, sources) in albums_by_id.items():
+        match = spotify.get_most_popular_track_on_album(album)
+        if not match:
+            continue
+        is_ex, _ = check_spotify_match_exemptions(
+            match, max_release_age_days=max(settings.anticipated_lookback_days, 14)
+        )
+        if is_ex:
+            continue
+        combined_score = round(press_score * 5.0 + float(match.popularity), 2)
+        scored_tracks.append((combined_score, album, sources, press_score, match))
+
+    scored_tracks.sort(key=lambda item: (item[0], item[4].popularity), reverse=True)
+    top_items = scored_tracks[: settings.anticipated_top_n]
+
+    playlist_id = spotify.ensure_playlist(
+        settings.anticipated_playlist_id,
+        settings.anticipated_playlist_name,
+        "Friday midnight (Tel Aviv): most-listened track from each of the week's top 15 anticipated new albums. "
+        "Compilations & old releases excluded.",
+        public=False,
+    )
+
+    uris = [item[4].track_uri for item in top_items]
+    if uris:
+        spotify.replace_tracks(playlist_id, uris)
+
+    selected = [
+        {
+            "artist": ", ".join(match.artist_names),
+            "album": match.album_name,
+            "most_listened_track": match.track_name,
+            "popularity": match.popularity,
+            "release_date": match.release_date,
+            "press_score": press_score,
+            "combined_score": combined_score,
+            "sources": sources,
+        }
+        for combined_score, _album, sources, press_score, match in top_items
+    ]
+
+    return {
+        "mode": "live",
+        "playlist_id": playlist_id,
+        "track_count": len(selected),
+        "selected": selected,
+    }

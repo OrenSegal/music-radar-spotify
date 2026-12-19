@@ -213,3 +213,86 @@ class SpotifyClient:
             popularity=0,
             external_url=lead.get("external_urls", {}).get("spotify", ""),
         )
+
+    def get_new_release_albums(self, limit: int = 50) -> list[dict]:
+        """Fetch recent album releases from Spotify's browse/new-releases endpoint."""
+        albums: list[dict] = []
+        offset = 0
+        while len(albums) < limit:
+            page_size = min(50, limit - len(albums))
+            try:
+                data = self._request("GET", "/browse/new-releases", params={"limit": page_size, "offset": offset})
+            except requests.RequestException as exc:
+                logger.warning("Failed to fetch Spotify new releases: %s", exc)
+                break
+            items = data.get("albums", {}).get("items", [])
+            if not items:
+                break
+            albums.extend(items)
+            offset += len(items)
+            if len(items) < page_size:
+                break
+        return albums
+
+    def search_album(self, artist: str, title: str) -> Optional[dict]:
+        """Search Spotify for a specific album by artist and title."""
+        if not artist or not title:
+            return None
+        query = f'album:"{title}" artist:"{artist}"'
+        data = self._request("GET", "/search", params={"q": query, "type": "album", "limit": 5})
+        albums = data.get("albums", {}).get("items", [])
+        if not albums:
+            return None
+        artist_lower = artist.lower()
+        albums.sort(
+            key=lambda al: (
+                al.get("album_type") == "album",
+                al.get("album_type") != "compilation",
+                any(artist_lower in a.get("name", "").lower() for a in al.get("artists", [])),
+                al.get("release_date", ""),
+            ),
+            reverse=True,
+        )
+        return albums[0]
+
+    def get_most_popular_track_on_album(self, album: dict) -> Optional[SpotifyMatch]:
+        """Return the single most-listened (highest popularity) track on an album.
+
+        Spotify's /albums/{id}/tracks endpoint omits popularity, so we fetch full
+        track objects in one batched /tracks?ids=... call per album.
+        """
+        album_id = album.get("id", "")
+        if not album_id:
+            return None
+        tracks_data = self._request("GET", f"/albums/{album_id}/tracks", params={"limit": 50})
+        simplified = tracks_data.get("items", [])
+        if not simplified:
+            return None
+
+        track_ids = [t["id"] for t in simplified if t.get("id")][:50]
+        full_tracks: list[dict] = []
+        if track_ids:
+            try:
+                batch = self._request("GET", "/tracks", params={"ids": ",".join(track_ids)})
+                full_tracks = [t for t in batch.get("tracks", []) if t]
+            except requests.RequestException as exc:
+                logger.warning("Failed to fetch batch track popularity for album %s: %s", album_id, exc)
+
+        chosen = (
+            max(full_tracks, key=lambda t: (int(t.get("popularity", 0)), -int(t.get("track_number", 99))))
+            if full_tracks
+            else simplified[0]
+        )
+        return SpotifyMatch(
+            track_id=chosen["id"],
+            track_uri=chosen["uri"],
+            track_name=chosen["name"],
+            artist_names=[a["name"] for a in chosen.get("artists", [])],
+            album_id=album_id,
+            album_name=album.get("name", ""),
+            album_type=album.get("album_type", "unknown"),
+            release_date=album.get("release_date", ""),
+            release_date_precision=album.get("release_date_precision", "day"),
+            popularity=int(chosen.get("popularity", 0)),
+            external_url=chosen.get("external_urls", {}).get("spotify", ""),
+        )

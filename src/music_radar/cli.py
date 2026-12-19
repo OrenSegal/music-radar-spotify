@@ -8,7 +8,7 @@ import logging
 import sys
 
 from .config import load_settings
-from .pipeline import run_daily, run_weekly, scan_and_store
+from .pipeline import run_anticipated_albums, run_daily, run_weekly, scan_and_store
 from .spotify import build_auth_url, exchange_code_for_tokens
 
 
@@ -25,6 +25,10 @@ def main(argv: list[str] | None = None) -> int:
     p_weekly = sub.add_parser("weekly", help="Run weekly best & most-mentioned playlist sync")
     p_weekly.add_argument("--dry-run", action="store_true", help="Preview ranked list without touching Spotify")
     p_weekly.add_argument("--no-fetch", action="store_true", help="Use cached SQLite articles without re-fetching")
+
+    p_ant = sub.add_parser("anticipated", help="Run weekly top anticipated albums (most-listened track each)")
+    p_ant.add_argument("--dry-run", action="store_true", help="Preview candidates without touching Spotify")
+    p_ant.add_argument("--no-fetch", action="store_true", help="Use cached SQLite articles without re-fetching")
 
     sub.add_parser("auth-url", help="Print the Spotify OAuth authorization URL")
 
@@ -69,6 +73,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "weekly":
         result = run_weekly(settings, dry_run=args.dry_run, refresh_feeds=not args.no_fetch)
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+        return 0
+
+    if args.command == "anticipated":
+        result = run_anticipated_albums(settings, dry_run=args.dry_run, refresh_feeds=not args.no_fetch)
         print(json.dumps(result, indent=2, ensure_ascii=False))
         return 0
 
