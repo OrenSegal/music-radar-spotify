@@ -10,6 +10,7 @@ from .config import AppSettings, load_feeds, load_filters
 from .fetcher import fetch_all_sources
 from .filters import check_article_exemptions, check_spotify_match_exemptions
 from .models import Article, RankedRelease
+from .musicbrainz import fetch_indie_alt_friday_albums
 from .parser import parse_article_metadata
 from .scorer import rank_weekly_releases
 from .spotify import SpotifyClient
@@ -247,11 +248,19 @@ def run_anticipated_albums(settings: AppSettings, dry_run: bool = False, refresh
     recent_articles = store.get_articles_since(since, include_exempt=False)
     press_candidates = _rank_anticipated_album_candidates(recent_articles, source_weights)
 
+    # Optional enrichment: MusicBrainz official studio albums tagged indie/alternative on New Music Friday
+    mb_albums = fetch_indie_alt_friday_albums(limit=25)
+
     spotify = None if dry_run else _build_spotify_client(settings)
     if spotify is None:
         return {
             "mode": "dry_run" if dry_run else "no_spotify_credentials",
             "articles_considered": len(recent_articles),
+            "musicbrainz_indie_alt_count": len(mb_albums),
+            "musicbrainz_sample": [
+                {"artist": m.artist, "album": m.title, "release_date": m.release_date, "tags": m.tags}
+                for m in mb_albums[:10]
+            ],
             "anticipated_albums": [
                 {
                     "artist": r.artist,
@@ -265,7 +274,7 @@ def run_anticipated_albums(settings: AppSettings, dry_run: bool = False, refresh
             ],
         }
 
-    # Gather albums by ID with optional press score metadata
+    # Gather albums by ID with optional press/genre score metadata
     albums_by_id: dict[str, tuple[dict, float, list[str]]] = {}
 
     for rel in press_candidates:
@@ -278,6 +287,23 @@ def run_anticipated_albums(settings: AppSettings, dry_run: bool = False, refresh
         existing = albums_by_id.get(aid)
         if existing is None or rel.score > existing[1]:
             albums_by_id[aid] = (album, rel.score, rel.unique_sources)
+
+    for mb in mb_albums:
+        album = spotify.search_album(mb.artist, mb.title)
+        if not album or album.get("album_type") != "album":
+            continue
+        aid = album.get("id", "")
+        if not aid:
+            continue
+        existing = albums_by_id.get(aid)
+        mb_source = "MusicBrainz (Indie/Alt)"
+        if existing is None:
+            # Give indie/alternative Friday studio releases a gentle boost over generic releases
+            albums_by_id[aid] = (album, 1.5, [mb_source])
+        else:
+            prev_album, prev_score, prev_sources = existing
+            if mb_source not in prev_sources:
+                albums_by_id[aid] = (prev_album, round(prev_score + 1.5, 2), prev_sources + [mb_source])
 
     # Supplement with Spotify's official New Releases (albums only)
     for album in spotify.get_new_release_albums(limit=50):
