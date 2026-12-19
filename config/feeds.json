@@ -1,0 +1,130 @@
+{
+  "sources": [
+    {
+      "id": "pitchfork_albums",
+      "name": "Pitchfork",
+      "url": "https://pitchfork.com/feed/feed-album-reviews/rss",
+      "kind": "rss",
+      "default_category": "album review",
+      "weight": 1.2,
+      "max_items": 40
+    },
+    {
+      "id": "pitchfork_tracks",
+      "name": "Pitchfork",
+      "url": "https://pitchfork.com/feed/feed-track-reviews/rss",
+      "kind": "rss",
+      "default_category": "track review",
+      "weight": 1.1,
+      "max_items": 40
+    },
+    {
+      "id": "pitchfork_bna",
+      "name": "Pitchfork",
+      "url": "https://pitchfork.com/feed/reviews/best/albums/rss",
+      "kind": "rss",
+      "default_category": "Best New Album",
+      "weight": 1.4,
+      "max_items": 20
+    },
+    {
+      "id": "pitchfork_bnt",
+      "name": "Pitchfork",
+      "url": "https://pitchfork.com/feed/reviews/best/tracks/rss",
+      "kind": "rss",
+      "default_category": "Best New Track",
+      "weight": 1.3,
+      "max_items": 20
+    },
+    {
+      "id": "stereogum",
+      "name": "Stereogum",
+      "url": "https://www.stereogum.com/feed/",
+      "kind": "rss",
+      "default_category": "music",
+      "weight": 1.1,
+      "max_items": 60
+    },
+    {
+      "id": "stereogum_aotw",
+      "name": "Stereogum",
+      "url": "https://www.stereogum.com/category/reviews/album-of-the-week/feed/",
+      "kind": "rss",
+      "default_category": "Album of the Week",
+      "weight": 1.3,
+      "max_items": 15
+    },
+    {
+      "id": "consequence_music",
+      "name": "Consequence",
+      "url": "https://consequence.net/category/music/feed/",
+      "kind": "rss",
+      "default_category": "music",
+      "weight": 1.0,
+      "max_items": 50
+    },
+    {
+      "id": "consequence_reviews",
+      "name": "Consequence",
+      "url": "https://consequence.net/category/reviews/album-reviews/feed/",
+      "kind": "rss",
+      "default_category": "album review",
+      "weight": 1.1,
+      "max_items": 25
+    },
+    {
+      "id": "npr_allsongs",
+      "name": "NPR Music",
+      "url": "https://feeds.npr.org/510019/podcast.xml",
+      "kind": "rss",
+      "default_category": "New Music Friday",
+      "weight": 1.2,
+      "max_items": 20
+    },
+    {
+      "id": "gorilla_vs_bear",
+      "name": "Gorilla vs. Bear",
+      "url": "https://www.gorillavsbear.net/feed/",
+      "kind": "rss",
+      "default_category": "music",
+      "weight": 1.1,
+      "max_items": 40
+    },
+    {
+      "id": "bandcamp_daily",
+      "name": "Bandcamp Daily",
+      "url": "https://daily.bandcamp.com/album-of-the-day",
+      "kind": "html_bandcamp",
+      "default_category": "Album of the Day",
+      "weight": 1.2,
+      "max_items": 25
+    },
+    {
+      "id": "paste_music",
+      "name": "Paste Magazine",
+      "url": "https://www.pastemagazine.com/music/feed",
+      "kind": "rss",
+      "default_category": "music",
+      "weight": 1.0,
+      "max_items": 50
+    },
+    {
+      "id": "line_of_best_fit",
+      "name": "The Line of Best Fit",
+      "url": "https://www.thelineofbestfit.com/feed",
+      "kind": "rss",
+      "default_category": "music",
+      "weight": 1.0,
+      "max_items": 50
+    },
+    {
+      "id": "kexp_read",
+      "name": "KEXP",
+      "url": "https://www.kexp.org/read/",
+      "kind": "html_kexp",
+      "default_category": "music",
+      "weight": 1.1,
+      "max_items": 25
+    }
+  ]
+}
