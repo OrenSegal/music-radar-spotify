@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 _DEFAULT_HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (compatible; MusicRadarSpotify/0.1; "
-        "+https://github.com/example/music-radar-spotify)"
+        "+https://github.com/OrenSegal/music-radar-spotify)"
     ),
     "Accept": "application/rss+xml, application/atom+xml, application/xml, text/html;q=0.9, */*;q=0.8",
 }

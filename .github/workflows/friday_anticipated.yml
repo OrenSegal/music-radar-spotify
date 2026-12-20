@@ -60,10 +60,9 @@ jobs:
           SPOTIFY_CLIENT_ID: ${{ secrets.SPOTIFY_CLIENT_ID }}
           SPOTIFY_CLIENT_SECRET: ${{ secrets.SPOTIFY_CLIENT_SECRET }}
           SPOTIFY_REFRESH_TOKEN: ${{ secrets.SPOTIFY_REFRESH_TOKEN }}
+          RADAR_PROFILE_PATH: ${{ vars.RADAR_PROFILE_PATH }}
           SPOTIFY_ANTICIPATED_PLAYLIST_ID: ${{ secrets.SPOTIFY_ANTICIPATED_PLAYLIST_ID }}
-          ANTICIPATED_PLAYLIST_NAME: "Friday Midnight: Top Anticipated Albums"
-          ANTICIPATED_TOP_N: "15"
-        run: PYTHONPATH=src python -m music_radar.cli anticipated
+        run: PYTHONPATH=src python -m music_radar.cli run anticipated
 
       - name: Commit updated SQLite state
         if: github.event_name != 'schedule' || steps.tz_gate.outputs.should_run == 'true'

@@ -53,8 +53,9 @@ class SpotifyMatch:
     album_type: str  # "album", "single", "compilation"
     release_date: str  # YYYY, YYYY-MM, or YYYY-MM-DD
     release_date_precision: str
-    popularity: int = 0
+    popularity: int = 0  # Spotify removed this field for Personal-tier apps (Feb 2026); 0 there
     external_url: str = ""
+    explicit: bool = False
 
 
 @dataclass
@@ -73,3 +74,4 @@ class RankedRelease:
     sample_articles: list[str]
     latest_published_at: Optional[datetime]
     spotify_match: Optional[SpotifyMatch] = None
+    source_ids: list[str] = field(default_factory=list)

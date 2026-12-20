@@ -3,13 +3,22 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import logging
 import sys
 
 from .config import load_settings
-from .pipeline import run_anticipated_albums, run_daily, run_weekly, scan_and_store
+from .pipeline import learned_source_multipliers, run_radar, scan_and_store
+from .profile import load_profile, radar_settings
 from .spotify import build_auth_url, exchange_code_for_tokens
+from .storage import StateStore
+
+LEGACY_COMMANDS = ("daily", "weekly", "anticipated")
+
+
+def _print(obj) -> None:
+    print(json.dumps(obj, indent=2, ensure_ascii=False, default=str))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -19,19 +28,33 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser("scan", help="Fetch all feeds, apply exemption filters, and store in SQLite")
 
-    p_daily = sub.add_parser("daily", help="Run daily new-releases playlist sync")
-    p_daily.add_argument("--dry-run", action="store_true", help="Preview candidates without touching Spotify")
+    def add_run_flags(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--dry-run", action="store_true", help="Show the playlist diff without writing anything")
+        p.add_argument("--no-fetch", action="store_true", help="Use cached SQLite articles without re-fetching")
 
-    p_weekly = sub.add_parser("weekly", help="Run weekly best & most-mentioned playlist sync")
-    p_weekly.add_argument("--dry-run", action="store_true", help="Preview ranked list without touching Spotify")
-    p_weekly.add_argument("--no-fetch", action="store_true", help="Use cached SQLite articles without re-fetching")
+    p_run = sub.add_parser("run", help="Run any radar defined in the profile")
+    p_run.add_argument("radar", help="Radar name (see 'radars')")
+    add_run_flags(p_run)
+    for name in LEGACY_COMMANDS:
+        add_run_flags(sub.add_parser(name, help=f"Shortcut for 'run {name}'"))
 
-    p_ant = sub.add_parser("anticipated", help="Run weekly top anticipated albums (most-listened track each)")
-    p_ant.add_argument("--dry-run", action="store_true", help="Preview candidates without touching Spotify")
-    p_ant.add_argument("--no-fetch", action="store_true", help="Use cached SQLite articles without re-fetching")
+    sub.add_parser("radars", help="List radars in the merged profile")
+    sub.add_parser("profile", help="Print the merged Radar Profile (save it as a preset)")
+    sub.add_parser("insights", help="Show learned source weights, bans and recent rejections")
+
+    p_ban = sub.add_parser("ban", help="Keep an artist or track out of every radar")
+    p_ban.add_argument("kind", choices=["artist", "track"])
+    p_ban.add_argument("value", help="Artist name or Spotify track id")
+    p_ban.add_argument("--days", type=int, default=None, help="Expire after N days (default: forever)")
+    p_unban = sub.add_parser("unban", help="Lift a ban")
+    p_unban.add_argument("kind", choices=["artist", "track"])
+    p_unban.add_argument("value")
+
+    p_exp = sub.add_parser("export", help="Export the radar ledger (every track added, why, and its fate)")
+    p_exp.add_argument("--format", choices=["json", "csv"], default="json")
+    p_exp.add_argument("--radar", default=None)
 
     sub.add_parser("auth-url", help="Print the Spotify OAuth authorization URL")
-
     p_ex = sub.add_parser("exchange-code", help="Exchange Spotify OAuth code for a refresh token")
     p_ex.add_argument("code", help="Authorization code from the redirect URL")
 
@@ -42,63 +65,90 @@ def main(argv: list[str] | None = None) -> int:
     )
     settings = load_settings()
 
-    if args.command == "scan":
-        kept, exempt = scan_and_store(settings)
-        summary = {
-            "kept": len(kept),
-            "exempt": len(exempt),
-            "sample_kept": [
-                {
-                    "source": a.source_name,
-                    "artist": a.artist,
-                    "release": a.release_title,
-                    "kind": a.release_kind,
-                    "tags": a.notable_tags,
-                    "title": a.title,
-                }
-                for a in kept[:15]
-            ],
-            "sample_exempt": [
-                {"source": a.source_name, "reason": a.exempt_reason, "title": a.title}
-                for a in exempt[:15]
-            ],
-        }
-        print(json.dumps(summary, indent=2, ensure_ascii=False))
-        return 0
-
-    if args.command == "daily":
-        result = run_daily(settings, dry_run=args.dry_run)
-        print(json.dumps(result, indent=2, ensure_ascii=False))
-        return 0
-
-    if args.command == "weekly":
-        result = run_weekly(settings, dry_run=args.dry_run, refresh_feeds=not args.no_fetch)
-        print(json.dumps(result, indent=2, ensure_ascii=False))
-        return 0
-
-    if args.command == "anticipated":
-        result = run_anticipated_albums(settings, dry_run=args.dry_run, refresh_feeds=not args.no_fetch)
-        print(json.dumps(result, indent=2, ensure_ascii=False))
-        return 0
-
-    if args.command == "auth-url":
-        if not settings.spotify_client_id:
-            print("Error: set SPOTIFY_CLIENT_ID in .env first.", file=sys.stderr)
-            return 1
-        print(build_auth_url(settings.spotify_client_id, settings.spotify_redirect_uri))
-        return 0
-
-    if args.command == "exchange-code":
-        if not settings.spotify_client_id or not settings.spotify_client_secret:
+    if args.command in ("auth-url", "exchange-code"):
+        if not settings.spotify_client_id or (args.command == "exchange-code" and not settings.spotify_client_secret):
             print("Error: set SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET in .env first.", file=sys.stderr)
             return 1
-        tokens = exchange_code_for_tokens(
-            settings.spotify_client_id,
-            settings.spotify_client_secret,
-            args.code,
-            settings.spotify_redirect_uri,
+        if args.command == "auth-url":
+            print(build_auth_url(settings.spotify_client_id, settings.spotify_redirect_uri))
+        else:
+            tokens = exchange_code_for_tokens(
+                settings.spotify_client_id, settings.spotify_client_secret, args.code, settings.spotify_redirect_uri
+            )
+            _print({"refresh_token": tokens.get("refresh_token"), "scope": tokens.get("scope")})
+        return 0
+
+    profile = load_profile(settings.profile_path, settings.profile_override_path)
+    store = StateStore(settings.db_path)
+
+    if args.command == "scan":
+        kept, exempt = scan_and_store(settings, profile)
+        _print(
+            {
+                "kept": len(kept),
+                "exempt": len(exempt),
+                "sample_kept": [
+                    {"source": a.source_name, "artist": a.artist, "release": a.release_title, "kind": a.release_kind,
+                     "tags": a.notable_tags, "title": a.title}
+                    for a in kept[:15]
+                ],
+                "sample_exempt": [{"source": a.source_name, "reason": a.exempt_reason, "title": a.title} for a in exempt[:15]],
+            }
         )
-        print(json.dumps({"refresh_token": tokens.get("refresh_token"), "scope": tokens.get("scope")}, indent=2))
+        return 0
+
+    if args.command == "run" or args.command in LEGACY_COMMANDS:
+        name = args.radar if args.command == "run" else args.command
+        try:
+            _print(run_radar(settings, profile, name, dry_run=args.dry_run, refresh_feeds=not args.no_fetch))
+        except KeyError as exc:
+            print(f"Error: {exc.args[0]}", file=sys.stderr)
+            return 1
+        return 0
+
+    if args.command == "radars":
+        _print(
+            {
+                n: {k: radar_settings(profile, n).get(k) for k in ("type", "name", "mode", "max_tracks", "playlist_env")}
+                for n in profile["radars"]
+            }
+        )
+        return 0
+
+    if args.command == "profile":
+        _print(profile)
+        return 0
+
+    if args.command == "insights":
+        learning = profile["learning"]
+        feedback = store.source_feedback(learning["window_days"])
+        _print(
+            {
+                "source_feedback_kept_rejected": feedback,
+                "learned_source_weights": learned_source_multipliers(feedback, learning),
+                "recently_rejected_artists": sorted(store.user_rejected_artists(profile["memory"]["rejected_window_days"])),
+                "bans": store.list_bans(),
+            }
+        )
+        return 0
+
+    if args.command == "ban":
+        store.add_ban(args.kind, args.value, args.days)
+        print(f"Banned {args.kind} {args.value!r}" + (f" for {args.days} days" if args.days else ""))
+        return 0
+
+    if args.command == "unban":
+        print("Removed" if store.remove_ban(args.kind, args.value) else "No such ban")
+        return 0
+
+    if args.command == "export":
+        rows = store.export_rows(args.radar)
+        if args.format == "json":
+            _print(rows)
+        elif rows:
+            w = csv.DictWriter(sys.stdout, fieldnames=list(rows[0]))
+            w.writeheader()
+            w.writerows(rows)
         return 0
 
     return 1

@@ -38,9 +38,9 @@ jobs:
           SPOTIFY_CLIENT_ID: ${{ secrets.SPOTIFY_CLIENT_ID }}
           SPOTIFY_CLIENT_SECRET: ${{ secrets.SPOTIFY_CLIENT_SECRET }}
           SPOTIFY_REFRESH_TOKEN: ${{ secrets.SPOTIFY_REFRESH_TOKEN }}
+          RADAR_PROFILE_PATH: ${{ vars.RADAR_PROFILE_PATH }}
           SPOTIFY_DAILY_PLAYLIST_ID: ${{ secrets.SPOTIFY_DAILY_PLAYLIST_ID }}
-          DAILY_PLAYLIST_NAME: "Daily New Releases Radar"
-        run: PYTHONPATH=src python -m music_radar.cli daily
+        run: PYTHONPATH=src python -m music_radar.cli run daily
 
       - name: Commit updated SQLite state
         run: |

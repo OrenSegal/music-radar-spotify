@@ -10,17 +10,26 @@ from typing import Optional
 
 from .models import Article, RankedRelease
 
-# Bonus points for editorial accolades
-NOTABLE_BONUS: dict[str, float] = {
-    "Best New Album": 3.0,
-    "Best New Track": 3.0,
-    "Best New Music": 2.5,
-    "Album of the Week": 2.5,
-    "Album of the Day": 2.0,
-    "Song of the Day": 1.5,
-    "Essential": 1.5,
-    "Premature Evaluation": 1.0,
+# Defaults mirror config/profile.json "scoring"; pass scoring= to override.
+DEFAULT_SCORING: dict = {
+    "unique_source_weight": 3.0,
+    "extra_mention_weight": 0.75,
+    "default_tag_bonus": 1.0,
+    "notable_bonus": {
+        "Best New Album": 3.0,
+        "Best New Track": 3.0,
+        "Best New Music": 2.5,
+        "Album of the Week": 2.5,
+        "Album of the Day": 2.0,
+        "Song of the Day": 1.5,
+        "Essential": 1.5,
+        "Premature Evaluation": 1.0,
+    },
+    "review_score_threshold": 7.5,
+    "review_score_base": 7.0,
+    "review_score_weight": 1.0,
 }
+NOTABLE_BONUS = DEFAULT_SCORING["notable_bonus"]
 
 
 def normalize_token(text: str) -> str:
@@ -49,9 +58,11 @@ def rank_weekly_releases(
     source_weights: Optional[dict[str, float]] = None,
     top_n: int = 25,
     min_score: float = 0.0,
+    scoring: Optional[dict] = None,
 ) -> list[RankedRelease]:
     """Group non-exempt articles by canonical (artist, title) and rank by mentions & acclaim."""
     weights = source_weights or {}
+    s = {**DEFAULT_SCORING, **(scoring or {})}
     groups: dict[str, list[Article]] = defaultdict(list)
 
     for art in articles:
@@ -73,16 +84,18 @@ def rank_weekly_releases(
 
         # Notable editorial tag bonus (count each distinct tag once across items)
         distinct_tags = sorted({t for a in items for t in a.notable_tags})
-        tag_bonus = sum(NOTABLE_BONUS.get(t, 1.0) for t in distinct_tags)
+        tag_bonus = sum(s["notable_bonus"].get(t, s["default_tag_bonus"]) for t in distinct_tags)
 
-        # High review score bonus (if numeric score >= 7.5 on 0..10 scale)
         scores = [a.review_score for a in items if a.review_score is not None]
         max_score = max(scores) if scores else None
         review_bonus = 0.0
-        if max_score is not None and max_score >= 7.5:
-            review_bonus = (max_score - 7.0) * 1.0
+        if max_score is not None and max_score >= s["review_score_threshold"]:
+            review_bonus = (max_score - s["review_score_base"]) * s["review_score_weight"]
 
-        total_score = round(unique_weight * 3.0 + extra_mentions * 0.75 + tag_bonus + review_bonus, 2)
+        total_score = round(
+            unique_weight * s["unique_source_weight"] + extra_mentions * s["extra_mention_weight"] + tag_bonus + review_bonus,
+            2,
+        )
         if total_score < min_score:
             continue
 
@@ -107,6 +120,7 @@ def rank_weekly_releases(
                 score=total_score,
                 sample_articles=[a.url for a in items[:5]],
                 latest_published_at=latest_pub,
+                source_ids=sorted(unique_source_ids),
             )
         )
 

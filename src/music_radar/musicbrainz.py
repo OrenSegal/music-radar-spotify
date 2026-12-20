@@ -14,7 +14,7 @@ import requests
 logger = logging.getLogger(__name__)
 
 MB_RELEASE_GROUP_URL = "https://musicbrainz.org/ws/2/release-group/"
-MB_USER_AGENT = "MusicRadarSpotify/0.1 (https://github.com/nimrodgold/music-radar-spotify)"
+MB_USER_AGENT = "MusicRadarSpotify/0.2 (+https://github.com/OrenSegal/music-radar-spotify)"
 
 INDIE_ALT_TAGS = (
     "indie",
@@ -76,6 +76,7 @@ def fetch_indie_alt_friday_albums(
     tags: tuple[str, ...] = INDIE_ALT_TAGS,
     session: Optional[requests.Session] = None,
     retries: int = 2,
+    user_agent: Optional[str] = None,
 ) -> list[MusicBrainzAlbum]:
     """Query MusicBrainz for official studio albums tagged indie/alternative near New Music Friday.
 
@@ -85,7 +86,7 @@ def fetch_indie_alt_friday_albums(
     start_date = (friday - timedelta(days=window_days)).isoformat()
     end_date = (friday + timedelta(days=1)).isoformat()
 
-    tag_expr = " OR ".join(f'tag:"{t}"' for t in tags)
+    tag_expr = " OR ".join(f'tag:"{t}"' for t in (tags or INDIE_ALT_TAGS))
     query = (
         f"primarytype:album AND status:official "
         f"AND firstreleasedate:[{start_date} TO {end_date}] "
@@ -95,7 +96,7 @@ def fetch_indie_alt_friday_albums(
 
     own_session = session is None
     sess = session or requests.Session()
-    headers = {"User-Agent": MB_USER_AGENT, "Accept": "application/json"}
+    headers = {"User-Agent": user_agent or MB_USER_AGENT, "Accept": "application/json"}
 
     try:
         for attempt in range(retries + 1):

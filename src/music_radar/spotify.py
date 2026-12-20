@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 import urllib.parse
 from typing import Optional
 
@@ -14,7 +15,8 @@ logger = logging.getLogger(__name__)
 
 ACCOUNTS_BASE = "https://accounts.spotify.com"
 API_BASE = "https://api.spotify.com/v1"
-DEFAULT_SCOPES = "playlist-modify-public playlist-modify-private playlist-read-private"
+# user-top-read / user-library-read are only used when profile "familiarity" is enabled.
+DEFAULT_SCOPES = "playlist-modify-public playlist-modify-private playlist-read-private user-top-read user-library-read"
 
 
 def build_auth_url(client_id: str, redirect_uri: str, scopes: str = DEFAULT_SCOPES) -> str:
@@ -43,7 +45,8 @@ def exchange_code_for_tokens(client_id: str, client_secret: str, code: str, redi
 
 
 class SpotifyClient:
-    def __init__(self, client_id: str, client_secret: str, refresh_token: str) -> None:
+    def __init__(self, client_id: str, client_secret: str, refresh_token: str, max_retries: int = 4) -> None:
+        self.max_retries = max_retries
         self.client_id = client_id
         self.client_secret = client_secret
         self.refresh_token = refresh_token
@@ -68,15 +71,24 @@ class SpotifyClient:
         return self._access_token
 
     def _request(self, method: str, path: str, **kwargs) -> dict:
-        token = self._ensure_token()
         headers = kwargs.pop("headers", {})
-        headers["Authorization"] = f"Bearer {token}"
         url = path if path.startswith("http") else f"{API_BASE}{path}"
-        resp = self._session.request(method, url, headers=headers, timeout=20, **kwargs)
-        resp.raise_for_status()
-        if not resp.content:
-            return {}
-        return resp.json()
+        for attempt in range(self.max_retries + 1):
+            headers["Authorization"] = f"Bearer {self._ensure_token()}"
+            resp = self._session.request(method, url, headers=headers, timeout=20, **kwargs)
+            last = attempt >= self.max_retries
+            if resp.status_code == 401 and not last:
+                self._access_token = None  # expired mid-run
+                continue
+            # 429 means "not processed", safe to retry any method; 5xx only for reads (a POST may have landed).
+            if not last and (resp.status_code == 429 or (resp.status_code >= 500 and method == "GET")):
+                delay = float(resp.headers.get("Retry-After") or 2**attempt)
+                logger.warning("Spotify %s on %s %s; retrying in %.0fs", resp.status_code, method, path, delay)
+                time.sleep(min(delay, 60))
+                continue
+            resp.raise_for_status()
+            return resp.json() if resp.content else {}
+        return {}
 
     def get_current_user_id(self) -> str:
         return self._request("GET", "/me")["id"]
@@ -84,34 +96,53 @@ class SpotifyClient:
     def ensure_playlist(self, playlist_id: str, name: str, description: str, public: bool = False) -> str:
         if playlist_id:
             return playlist_id
-        user_id = self.get_current_user_id()
+        # POST /users/{id}/playlists was removed in Feb 2026; /me/playlists replaces it.
         created = self._request(
             "POST",
-            f"/users/{user_id}/playlists",
+            "/me/playlists",
             json={"name": name, "description": description, "public": public},
         )
         return created["id"]
 
-    def get_playlist_track_ids(self, playlist_id: str) -> set[str]:
-        ids: set[str] = set()
-        next_url: Optional[str] = f"/playlists/{playlist_id}/tracks?fields=items(track(id)),next&limit=100"
+    def get_playlist_items(self, playlist_id: str) -> list[tuple[str, str]]:
+        """Ordered (track_id, uri) pairs. Uses /items (the /tracks endpoints were removed in Feb 2026)."""
+        out: list[tuple[str, str]] = []
+        next_url: Optional[str] = f"/playlists/{playlist_id}/items?limit=50"
         while next_url:
             data = self._request("GET", next_url)
-            for item in data.get("items", []):
-                track = item.get("track")
-                if track and track.get("id"):
-                    ids.add(track["id"])
+            for entry in data.get("items", []):
+                track = entry.get("item") or entry.get("track")  # new field name, then old
+                if track and track.get("id") and track.get("uri"):
+                    out.append((track["id"], track["uri"]))
             next_url = data.get("next")
-        return ids
+        return out
+
+    def get_playlist_track_ids(self, playlist_id: str) -> set[str]:
+        return {tid for tid, _ in self.get_playlist_items(playlist_id)}
+
+    def get_known_artists(self, time_ranges: list[str]) -> set[str]:
+        """Artist names from the user's top artists and recent saved tracks; empty if the scope is missing."""
+        names: set[str] = set()
+        try:
+            for tr in time_ranges:
+                data = self._request("GET", "/me/top/artists", params={"time_range": tr, "limit": 50})
+                names.update(a.get("name", "") for a in data.get("items", []))
+            saved = self._request("GET", "/me/tracks", params={"limit": 50})
+            for it in saved.get("items", []):
+                names.update(a.get("name", "") for a in (it.get("track") or {}).get("artists", []))
+        except requests.RequestException as exc:
+            logger.warning("Familiarity lookup failed (re-auth with user-top-read/user-library-read?): %s", exc)
+        names.discard("")
+        return names
 
     def add_tracks(self, playlist_id: str, track_uris: list[str]) -> None:
         for i in range(0, len(track_uris), 100):
             chunk = track_uris[i : i + 100]
-            self._request("POST", f"/playlists/{playlist_id}/tracks", json={"uris": chunk})
+            self._request("POST", f"/playlists/{playlist_id}/items", json={"uris": chunk})
 
     def replace_tracks(self, playlist_id: str, track_uris: list[str]) -> None:
         first = track_uris[:100]
-        self._request("PUT", f"/playlists/{playlist_id}/tracks", json={"uris": first})
+        self._request("PUT", f"/playlists/{playlist_id}/items", json={"uris": first})
         if len(track_uris) > 100:
             self.add_tracks(playlist_id, track_uris[100:])
 
@@ -175,6 +206,7 @@ class SpotifyClient:
             release_date_precision=album.get("release_date_precision", "day"),
             popularity=int(t.get("popularity", 0)),
             external_url=t.get("external_urls", {}).get("spotify", ""),
+            explicit=bool(t.get("explicit", False)),
         )
 
     def _search_album_representative_track(self, artist: str, title: str) -> Optional[SpotifyMatch]:
@@ -212,6 +244,7 @@ class SpotifyClient:
             release_date_precision=album.get("release_date_precision", "day"),
             popularity=0,
             external_url=lead.get("external_urls", {}).get("spotify", ""),
+            explicit=bool(lead.get("explicit", False)),
         )
 
     def get_new_release_albums(self, limit: int = 50) -> list[dict]:
@@ -295,4 +328,5 @@ class SpotifyClient:
             release_date_precision=album.get("release_date_precision", "day"),
             popularity=int(chosen.get("popularity", 0)),
             external_url=chosen.get("external_urls", {}).get("spotify", ""),
+            explicit=bool(chosen.get("explicit", False)),
         )

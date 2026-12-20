@@ -55,6 +55,32 @@ class StateStore:
 
                 CREATE INDEX IF NOT EXISTS idx_articles_published
                     ON articles(published_at);
+
+                -- Ledger of every track a radar wrote, and who took it out again.
+                -- removed_by = 'user' is the implicit rejection signal used for learning.
+                CREATE TABLE IF NOT EXISTS radar_tracks (
+                    radar TEXT NOT NULL,
+                    track_id TEXT NOT NULL,
+                    track_uri TEXT DEFAULT '',
+                    track_name TEXT DEFAULT '',
+                    artist TEXT DEFAULT '',
+                    album_id TEXT DEFAULT '',
+                    source_ids_json TEXT DEFAULT '[]',
+                    why TEXT DEFAULT '',
+                    score REAL,
+                    added_at TEXT NOT NULL,
+                    removed_at TEXT,
+                    removed_by TEXT,
+                    PRIMARY KEY (radar, track_id)
+                );
+
+                CREATE TABLE IF NOT EXISTS bans (
+                    kind TEXT NOT NULL,
+                    value TEXT NOT NULL,
+                    until TEXT,
+                    reason TEXT DEFAULT '',
+                    PRIMARY KEY (kind, value)
+                );
                 """
             )
 
@@ -170,3 +196,126 @@ class StateStore:
         with self._connect() as conn:
             cur = conn.execute("DELETE FROM articles WHERE fetched_at < ?", (cutoff,))
         return cur.rowcount
+
+    # ---- radar ledger -------------------------------------------------
+
+    def has_history(self, radar: str) -> bool:
+        with self._connect() as conn:
+            return conn.execute("SELECT 1 FROM radar_tracks WHERE radar = ? LIMIT 1", (radar,)).fetchone() is not None
+
+    def active_track_ids(self, radar: str) -> set[str]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT track_id FROM radar_tracks WHERE radar = ? AND removed_at IS NULL", (radar,)
+            ).fetchall()
+        return {r["track_id"] for r in rows}
+
+    def ever_added_ids(self, radar: str) -> set[str]:
+        with self._connect() as conn:
+            rows = conn.execute("SELECT track_id FROM radar_tracks WHERE radar = ?", (radar,)).fetchall()
+            legacy = conn.execute("SELECT track_id FROM playlist_syncs WHERE playlist_kind = ?", (radar,)).fetchall()
+        return {r["track_id"] for r in rows} | {r["track_id"] for r in legacy}
+
+    def record_added(self, radar: str, rows: list[dict]) -> None:
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            conn.executemany(
+                """
+                INSERT INTO radar_tracks (radar, track_id, track_uri, track_name, artist, album_id,
+                                          source_ids_json, why, score, added_at, removed_at, removed_by)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)
+                ON CONFLICT(radar, track_id) DO UPDATE SET
+                    track_uri = excluded.track_uri, track_name = excluded.track_name, artist = excluded.artist,
+                    album_id = excluded.album_id, source_ids_json = excluded.source_ids_json, why = excluded.why,
+                    score = excluded.score, added_at = excluded.added_at, removed_at = NULL, removed_by = NULL
+                """,
+                [
+                    (
+                        radar, r["track_id"], r.get("track_uri", ""), r.get("track_name", ""), r.get("artist", ""),
+                        r.get("album_id", ""), json.dumps(r.get("source_ids", [])), r.get("why", ""),
+                        r.get("score"), now,
+                    )
+                    for r in rows
+                ],
+            )
+
+    def mark_removed(self, radar: str, track_ids: set[str], by: str) -> None:
+        if not track_ids:
+            return
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            conn.executemany(
+                "UPDATE radar_tracks SET removed_at = ?, removed_by = ? WHERE radar = ? AND track_id = ? AND removed_at IS NULL",
+                [(now, by, radar, tid) for tid in track_ids],
+            )
+
+    def reconcile(self, radar: str, current_ids: set[str]) -> set[str]:
+        """Tracks we added that are gone from the playlist were removed by the user."""
+        gone = self.active_track_ids(radar) - current_ids
+        self.mark_removed(radar, gone, by="user")
+        return gone
+
+    def recent(self, radar: str, days: int) -> tuple[set[str], set[str]]:
+        """(track_ids, artists) this radar added within the window."""
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT track_id, artist FROM radar_tracks WHERE radar = ? AND added_at >= ?", (radar, cutoff)
+            ).fetchall()
+        return {r["track_id"] for r in rows}, {r["artist"].lower() for r in rows if r["artist"]}
+
+    def user_rejected_artists(self, days: int) -> set[str]:
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT artist FROM radar_tracks WHERE removed_by = 'user' AND removed_at >= ?", (cutoff,)
+            ).fetchall()
+        return {r["artist"].lower() for r in rows if r["artist"]}
+
+    def source_feedback(self, days: int) -> dict[str, tuple[int, int]]:
+        """source_id -> (kept, rejected) over tracks added within the window."""
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT source_ids_json, removed_by FROM radar_tracks WHERE added_at >= ?", (cutoff,)
+            ).fetchall()
+        out: dict[str, list[int]] = {}
+        for r in rows:
+            for sid in json.loads(r["source_ids_json"] or "[]"):
+                kept_rej = out.setdefault(sid, [0, 0])
+                kept_rej[1 if r["removed_by"] == "user" else 0] += 1
+        return {k: (v[0], v[1]) for k, v in out.items()}
+
+    def export_rows(self, radar: Optional[str] = None) -> list[dict]:
+        q, args = "SELECT * FROM radar_tracks", ()
+        if radar:
+            q, args = q + " WHERE radar = ?", (radar,)
+        with self._connect() as conn:
+            return [dict(r) for r in conn.execute(q + " ORDER BY added_at DESC", args).fetchall()]
+
+    # ---- bans ---------------------------------------------------------
+
+    def add_ban(self, kind: str, value: str, days: Optional[int], reason: str = "") -> None:
+        until = (datetime.now(timezone.utc) + timedelta(days=days)).isoformat() if days else None
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO bans (kind, value, until, reason) VALUES (?, ?, ?, ?)",
+                (kind, value.lower(), until, reason),
+            )
+
+    def remove_ban(self, kind: str, value: str) -> bool:
+        with self._connect() as conn:
+            return conn.execute("DELETE FROM bans WHERE kind = ? AND value = ?", (kind, value.lower())).rowcount > 0
+
+    def active_bans(self) -> dict[str, set[str]]:
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            rows = conn.execute("SELECT kind, value FROM bans WHERE until IS NULL OR until > ?", (now,)).fetchall()
+        out: dict[str, set[str]] = {}
+        for r in rows:
+            out.setdefault(r["kind"], set()).add(r["value"])
+        return out
+
+    def list_bans(self) -> list[dict]:
+        with self._connect() as conn:
+            return [dict(r) for r in conn.execute("SELECT * FROM bans ORDER BY kind, value").fetchall()]

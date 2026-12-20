@@ -1,0 +1,123 @@
+{
+  "_doc": "Radar Profile. Defaults live here; put your overrides in a second file and point RADAR_PROFILE_PATH at it (deep-merged on top). `music-radar profile` prints the merged result, which you can save as a preset.",
+  "scoring": {
+    "unique_source_weight": 3,
+    "extra_mention_weight": 0.75,
+    "default_tag_bonus": 1,
+    "notable_bonus": {
+      "Best New Album": 3,
+      "Best New Track": 3,
+      "Best New Music": 2.5,
+      "Album of the Week": 2.5,
+      "Album of the Day": 2,
+      "Song of the Day": 1.5,
+      "Essential": 1.5,
+      "Premature Evaluation": 1
+    },
+    "review_score_threshold": 7.5,
+    "review_score_base": 7,
+    "review_score_weight": 1,
+    "press_score_multiplier": 5,
+    "popularity_weight": 1,
+    "musicbrainz_boost": 1.5
+  },
+  "musicbrainz": {
+    "tags": [
+      "indie",
+      "alternative",
+      "indie rock",
+      "indie pop",
+      "alternative rock",
+      "post-punk",
+      "shoegaze",
+      "dream pop",
+      "art pop"
+    ],
+    "limit": 25,
+    "window_days": 2,
+    "user_agent": "MusicRadarSpotify/0.2 (+https://github.com/OrenSegal/music-radar-spotify)"
+  },
+  "storage": {
+    "keep_article_days": 60
+  },
+  "memory": {
+    "repeat_window_days": 28,
+    "repeat_track_penalty": 4,
+    "repeat_artist_penalty": 1.5,
+    "rejected_window_days": 90,
+    "rejected_artist_penalty": 3
+  },
+  "learning": {
+    "enabled": true,
+    "window_days": 90,
+    "min_samples": 5,
+    "rate": 0.5,
+    "min_multiplier": 0.5,
+    "max_multiplier": 1.5
+  },
+  "familiarity": {
+    "_doc": "Comfort vs discovery. Needs the user-top-read scope (re-run auth-url/exchange-code). Negative weight = favour artists you don't already play; positive = anchor on familiar ones.",
+    "enabled": false,
+    "known_artist_weight": -2,
+    "time_ranges": [
+      "short_term",
+      "medium_term",
+      "long_term"
+    ]
+  },
+  "exclude": {
+    "artists": [],
+    "title_patterns": [],
+    "explicit": false
+  },
+  "radar_defaults": {
+    "mode": "replace",
+    "public": false,
+    "preserve_user_tracks": true,
+    "max_per_artist": 1,
+    "max_per_album": 1,
+    "candidate_pool": 60,
+    "max_release_age_days": 45,
+    "release_kinds": [
+      "single",
+      "album",
+      "ep",
+      "unknown"
+    ]
+  },
+  "radars": {
+    "daily": {
+      "type": "press",
+      "name": "Daily New Releases Radar",
+      "playlist_env": "SPOTIFY_DAILY_PLAYLIST_ID",
+      "mode": "append",
+      "lookback_hours": 36,
+      "max_tracks": 40,
+      "max_per_artist": 2,
+      "skip_seen": true
+    },
+    "weekly": {
+      "type": "press",
+      "name": "Weekly Best & Most Mentioned",
+      "playlist_env": "SPOTIFY_WEEKLY_PLAYLIST_ID",
+      "lookback_days": 7,
+      "max_tracks": 25,
+      "max_release_age_days": 60
+    },
+    "anticipated": {
+      "type": "albums",
+      "name": "Friday Midnight: Top Anticipated Albums",
+      "playlist_env": "SPOTIFY_ANTICIPATED_PLAYLIST_ID",
+      "lookback_days": 10,
+      "max_tracks": 15,
+      "max_release_age_days": 14,
+      "release_kinds": [
+        "album",
+        "ep",
+        "unknown"
+      ],
+      "use_musicbrainz": true,
+      "use_spotify_new_releases": true
+    }
+  }
+}
