@@ -1,9 +1,14 @@
 {
+  "site": {
+    "url": "https://orensegal.github.io/music-radar-spotify"
+  },
   "radars": {
     "weekly": {
       "name": "Music Radar: Weekly",
       "public": true,
-      "publish": true
+      "publish": true,
+      "update_description": true,
+      "cover": true
     }
   }
 }
