@@ -141,6 +141,31 @@ def _artist_matches(press_artist: str, spotify_artists: list[str]) -> bool:
     return False
 
 
+def _artist_buzz(ranked: list[RankedRelease], articles: list[Article], weight: float) -> None:
+    """Outlets that covered the artist under another title (the single vs. the album) count as partial consensus."""
+    if not weight:
+        return
+    by_artist: dict[str, set[str]] = {}
+    for a in articles:
+        if a.artist:
+            by_artist.setdefault(_norm(a.artist), set()).add(a.source_name)
+    for r in ranked:
+        extra = sorted(by_artist.get(_norm(r.artist), set()) - set(r.unique_sources))
+        if extra:
+            r.score += weight * len(extra)
+            r.notable_tags = [*r.notable_tags, f"artist also covered by {', '.join(extra)}"]
+    ranked.sort(key=lambda r: r.score, reverse=True)
+
+
+def _merged_bans(db_bans: dict[str, set[str]], profile: dict) -> dict[str, set[str]]:
+    from .dials import profile_bans
+
+    out = {k: set(v) for k, v in db_bans.items()}
+    for k, v in profile_bans(profile).items():
+        out.setdefault(k, set()).update(v)
+    return out
+
+
 def _share_capped(ranked: list[RankedRelease], n: int, share: float) -> list[RankedRelease]:
     """Top n with no outlet behind more than share of them; refills uncapped if the pool runs short."""
     cap, used, out = max(1, int(n * share)), {}, []
@@ -665,6 +690,7 @@ def run_radar(
         ranked = rank_weekly_releases(
             articles, source_weights=weights, top_n=radar["candidate_pool"], scoring=profile["scoring"]
         ) if radar["type"] != "seed" else []
+        _artist_buzz(ranked, articles, float(profile["scoring"].get("artist_buzz_weight", 1.5)))
     base = {"radar": name, "type": radar["type"], "articles_considered": len(articles), "learned_source_weights": learned}
 
     if spotify is None:
@@ -692,7 +718,9 @@ def run_radar(
 
     known_id = store.get_playlist_id(name)
     playlist_id = resolve_playlist_id(radar, name, store)
+    created = False
     if not playlist_id and not dry_run:
+        created = True
         playlist_id = spotify.ensure_playlist(
             "",
             radar["name"],
@@ -750,7 +778,7 @@ def run_radar(
         if fam.get("enabled") or radar.get("use_familiarity") else set(),
         affinity=affinity_artists(spotify, profile) if profile.get("affinity", {}).get("playlists") else {},
         artist_tags=artist_tags,
-        bans=store.active_bans(),
+        bans=_merged_bans(store.active_bans(), profile),
         source_groups={f.id: f.group for f in feeds},
         source_outlets={f.id: f.name for f in feeds},
     )
@@ -822,16 +850,17 @@ def run_radar(
             spotify.update_playlist_details(playlist_id, f"{desc} Updated {datetime.now(timezone.utc):%Y-%m-%d}.")
         except requests.RequestException as exc:
             logger.warning("Couldn't update playlist description: %s", exc)
-    if plan["write"] and radar.get("cover", True) and "ugc-image-upload" in getattr(spotify, "granted_scopes", set()):
-        from .site import cover_jpeg
-
-        jpeg = cover_jpeg(radar["name"], f"Updated {datetime.now(timezone.utc):%b %d}")
-        if jpeg:
-            try:
-                spotify.upload_cover(playlist_id, jpeg)
-            except requests.RequestException as exc:
-                logger.warning("Couldn't set playlist cover: %s", exc)
     store.record_run(name, len(plan["add"]), len(plan["remove"]), len(gone))
+    # Cover: always on a playlist the radar just made; on others only with "cover": true, so we never replace yours.
+    if plan["write"] and (created or radar.get("cover")) and "ugc-image-upload" in getattr(spotify, "granted_scopes", set()):
+        try:
+            from .site import cover_jpeg
+
+            jpeg = cover_jpeg(radar["name"], f"Updated {datetime.now(timezone.utc):%b %d}")
+            if jpeg:
+                spotify.upload_cover(playlist_id, jpeg)
+        except Exception as exc:  # cosmetic; never fail or rerun a radar over it
+            logger.warning("Couldn't set playlist cover: %s", exc)
     return result
 
 

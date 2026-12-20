@@ -91,6 +91,30 @@ def test_seed_radar_follows_collaborators(env):  # noqa: F811
     assert by_artist["Newfriend"]["why"].startswith("worked with Seed")
 
 
+def test_cover_only_on_playlists_the_radar_made(env):  # noqa: F811
+    settings, prof, fake = env
+    uploads = []
+    fake.granted_scopes = {"ugc-image-upload"}
+    fake.upload_cover = lambda pid, jpeg: uploads.append(pid)
+    run_radar(settings, prof, "weekly", refresh_feeds=False)  # creates the playlist, so it gets a cover
+    assert uploads == ["pl1"]
+    fake.playlist = []  # give the next run something to write
+    run_radar(settings, prof, "weekly", refresh_feeds=False)  # existing playlist, cover not opted in
+    assert uploads == ["pl1"]
+
+
+
+def test_cover_failure_never_fails_the_run(env):  # noqa: F811
+    settings, prof, fake = env
+    fake.granted_scopes = {"ugc-image-upload"}
+
+    def boom(pid, jpeg):
+        raise RuntimeError("bad image")
+
+    fake.upload_cover = boom
+    assert run_radar(settings, prof, "weekly", refresh_feeds=False)["diff"]["add"]
+
+
 def test_scheduler_reports_digest(tmp_path: Path, capsys):
     import json
 

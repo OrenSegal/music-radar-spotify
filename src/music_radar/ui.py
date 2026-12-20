@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import html
 import json
 import threading
 import webbrowser
@@ -26,10 +25,12 @@ input[type=range]{width:100%}select,button{font:inherit;padding:8px 12px;border-
 const radars = __RADARS__, $ = id => document.getElementById(id), dials = ["discovery","variety","freshness"];
 const post = (path, body) => fetch(path, {method:"POST", headers:{"Content-Type":"application/json","X-Radar":"1"}, body:JSON.stringify(body)}).then(r => r.json());
 for (const [k, r] of Object.entries(radars)) $("radar").add(new Option(r.name, k));
-function load(){ const r = radars[$("radar").value]; dials.forEach(d => $(d).value = r.dials[d]);
+function load(){ if (typeof moved !== "undefined") moved.clear(); const r = radars[$("radar").value]; dials.forEach(d => $(d).value = r.dials[d]);
   $("pl").hidden = !r.playlist; if (r.playlist) $("pl").href = r.playlist; $("out").textContent = ""; }
 $("radar").onchange = load; load();
-$("save").onclick = async () => { const body = {radar:$("radar").value}; dials.forEach(d => body[d] = +$(d).value);
+const moved = new Set(); dials.forEach(d => $(d).oninput = () => moved.add(d));
+$("save").onclick = async () => { const body = {radar:$("radar").value}; moved.forEach(d => body[d] = +$(d).value);
+  if (moved.size === 0) { $("out").textContent = "Nothing changed."; return; } moved.clear();
   const res = await post("/dials", body); if (res.error) { $("out").textContent = res.error; return; }
   radars[body.radar].dials = res.dials; $("out").textContent = "Saved. The next run uses these settings."; };
 $("preview").onclick = async () => { $("out").textContent = "Building preview..."; const res = await post("/preview", {radar:$("radar").value});
@@ -51,7 +52,14 @@ def make_handler(radar: Radar):
             self.end_headers()
             self.wfile.write(body)
 
+        def _local(self) -> bool:
+            # Blocks DNS rebinding: a hostile page resolving its name to 127.0.0.1 still sends its own Host.
+            host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
+            return host in ("127.0.0.1", "localhost")
+
         def do_GET(self):  # noqa: N802
+            if not self._local():
+                return self._send(403, b"forbidden", "text/plain")
             if self.path not in ("/", "/index.html"):
                 return self._send(404, b"not found", "text/plain")
             data = json.dumps(radar.radars()).replace("</", "<\\/")  # keeps names from closing the script tag
@@ -59,7 +67,7 @@ def make_handler(radar: Radar):
 
         def do_POST(self):  # noqa: N802
             # A custom header forces a CORS preflight we never answer, so other websites can't drive this.
-            if self.headers.get("X-Radar") != "1":
+            if self.headers.get("X-Radar") != "1" or not self._local():
                 return self._send(403, b'{"error":"forbidden"}', "application/json")
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0)) or 0) or b"{}")
@@ -72,7 +80,7 @@ def make_handler(radar: Radar):
                     return self._send(404, b'{"error":"not found"}', "application/json")
                 self._send(200, json.dumps(result, default=str).encode(), "application/json")
             except Exception as exc:  # report to the page instead of dropping the connection
-                self._send(400, json.dumps({"error": html.escape(str(exc))}).encode(), "application/json")
+                self._send(400, json.dumps({"error": str(exc)}).encode(), "application/json")
 
         def log_message(self, *args):
             pass

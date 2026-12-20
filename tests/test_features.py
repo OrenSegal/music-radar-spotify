@@ -184,6 +184,21 @@ def test_feeds_of_one_outlet_share_its_cap(profile):  # noqa: F811
     assert [p.match.track_id for p in selected] == ["p0", "p1", "s", "k"]
 
 
+def test_artist_buzz_rewards_coverage_under_other_titles():
+    from datetime import datetime, timezone
+
+    from music_radar.models import Article, RankedRelease
+    from music_radar.pipeline import _artist_buzz
+
+    def rel(artist, score, srcs):
+        return RankedRelease(artist.lower(), artist, "x", "album", 1, srcs, [], None, score, [], None)
+
+    ranked = [rel("Solo", 5.0, ["Pitchfork"]), rel("Buzzy", 4.0, ["Bandcamp Daily"])]
+    arts = [Article("diy", "DIY", "Buzzy shares new single", "u", datetime.now(timezone.utc), "", [], artist="Buzzy")]
+    _artist_buzz(ranked, arts, 1.5)
+    assert ranked[0].artist == "Buzzy" and "artist also covered by DIY" in ranked[0].notable_tags
+
+
 def test_group_share_limits_one_genre(profile):  # noqa: F811
     radar = radar_settings(profile, "weekly") | {"max_tracks": 2, "max_group_share": 0.5}
     picks = [Pick(_match("i1", "I1", "a1"), 9.0, ["s1"]), Pick(_match("i2", "I2", "a2"), 8.0, ["s2"]),

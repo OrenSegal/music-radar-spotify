@@ -19,7 +19,8 @@
     "review_score_weight": 1,
     "press_score_multiplier": 5,
     "popularity_weight": 1,
-    "musicbrainz_boost": 1.5
+    "musicbrainz_boost": 1.5,
+    "artist_buzz_weight": 1.5
   },
   "musicbrainz": {
     "tags": [
@@ -196,5 +197,10 @@
         "hour": 0
       }
     }
-  }
+  },
+  "control": {
+    "_doc": "run_via: 'local' runs radars on this machine; 'github' asks the scheduled workflow to run them, so one place owns the history and playlist ids.",
+    "run_via": "local"
+  },
+  "bans": []
 }

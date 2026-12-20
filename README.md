@@ -22,7 +22,7 @@ Forked from [nimrodgold/music-radar-spotify](https://github.com/nimrodgold/music
 | Variety | the picks most outlets agree on | spread across outlets and genres |
 | Freshness | deep cuts from the back catalog | only what just came out |
 
-Save, preview, done. The sliders stand in for a dozen settings underneath; anything you set by hand in the profile still wins.
+Save, preview, done. Every slider starts at 50, which means "the defaults", and only the sliders you move are saved. They stand in for a dozen settings underneath; anything you set by hand in the profile still wins.
 
 ## What's in a radar
 
@@ -45,7 +45,7 @@ You can add more radars (from your assistant, or in `config/my-profile.json`):
 
 Headlines are parsed into artist and title, and a Spotify match only counts if it's by the artist the outlet named. Compilations, reissues, anniversary editions, roundups and non-release stories are filtered out.
 
-**Variety between sources** is enforced, not hoped for. No single outlet fills more than a third of a drop by default, and a genre lane can be capped too. These caps are soft: a release several outlets agree on always gets in, and the caps relax if the week is too thin to fill the drop.
+**Variety between sources** is enforced, not hoped for. No single outlet (all of Pitchfork's feeds count as one) fills more than a third of a drop by default, and a genre lane can be capped too. An artist that other outlets covered under a different title, say the single in one and the album in another, gets partial credit for that consensus. These caps are soft: a release several outlets agree on always gets in, and the caps relax if the week is too thin to fill the drop.
 
 ## How it decides, and why each track is there
 
@@ -59,7 +59,7 @@ Every track carries a reason, for example `3 outlets: DIY, Pitchfork, Stereogum;
 ## Sharing on Spotify
 
 - Make a radar's playlist public (`"public": true`) and it's searchable in Spotify by its name and description. The description names the outlets it draws on.
-- Each refresh gives the playlist a generated cover with its name and date, so shared links look deliberate.
+- A playlist the radar creates gets a generated cover with its name and date. Set `"cover": true` to refresh the cover on every run; covers on playlists you made are left alone otherwise.
 - Friends' public playlists can feed a `playlists` radar of yours.
 - Optional: a static page per radar with a Spotify embed, a reason per track, an RSS feed and a preview image for links (`music-radar site`, or set `PUBLISH_SITE=true` for GitHub Pages). Only radars with `"publish": true` appear.
 
@@ -80,7 +80,11 @@ You need a Spotify app from the [developer dashboard](https://developer.spotify.
 claude mcp add music-radar -- /path/to/music-radar-spotify/.venv/bin/music-radar mcp
 ```
 
-Other MCP clients take the same command. The tools are `list_radars`, `set_dials`, `preview_radar`, `run_radar`, `why_track`, `ban`, `unban`, `create_radar` and `taste_digest`. Changes from the assistant and the slider page land in `config/my-profile.json`; commit it so the scheduled runs use it too.
+Other MCP clients take the same command. The tools are `list_radars`, `set_dials`, `preview_radar`, `run_radar`, `why_track`, `ban`, `unban`, `create_radar` and `taste_digest`.
+
+Dials, new radars and bans from the assistant or the slider page land in `config/my-profile.json`. Commit it so the scheduled runs use them too.
+
+If the radars run on GitHub Actions, set `"control": {"run_via": "github"}` in that file. Then "run my weekly now" asks the workflow to run, through the `gh` CLI, instead of writing to Spotify from your laptop. That keeps one history and one set of playlist ids. `why_track` and `taste_digest` read the local database, so they only see scheduled runs with the default `commit` state backend after a `git pull`.
 
 ## Running on a schedule (GitHub Actions)
 

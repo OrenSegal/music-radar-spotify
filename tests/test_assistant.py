@@ -56,7 +56,28 @@ def test_control_set_dials_and_create_radar(ctl):
 def test_control_why_and_offline_preview(ctl):
     ctl.store.record_added("weekly", [{"track_id": "t", "track_uri": "u:t", "artist": "Burial", "track_name": "Shy", "why": "2 outlets"}])
     assert ctl.why("burial")[0]["why"] == "2 outlets"
-    assert ctl.preview("weekly")["mode"] == "offline_preview"
+    assert ctl.preview("weekly", refresh=False)["mode"] == "offline_preview"
+
+
+def test_dials_at_fifty_are_the_defaults():
+    prof = load_profile(ROOT_DIR / "config" / "profile.json")
+    base = radar_settings(prof, "weekly")
+    prof["radars"]["weekly"]["dials"] = {"discovery": 50, "variety": 50, "freshness": 50}
+    mid = radar_settings(prof, "weekly")
+    for k in ("max_source_share", "max_group_share", "max_per_artist", "use_familiarity"):
+        assert mid.get(k) == base.get(k), k
+    assert not any(mid["slots"].get(s) for s in ("anchors", "wildcards", "deep_cuts"))
+
+
+def test_existing_radar_names_are_refused_and_bans_sync_via_profile(ctl):
+    from music_radar.pipeline import _merged_bans
+
+    with pytest.raises(ValueError):
+        ctl.create_radar("weekly", "Clobber")
+    ctl.ban("artist", "Some Band", days=30)
+    prof = ctl.profile
+    assert "Some Band" in _merged_bans({}, prof)["artist"]
+    assert ctl.unban("artist", "some band") and not _merged_bans({}, ctl.profile)
 
 
 def test_mcp_server_exposes_and_runs_tools(ctl):
@@ -88,6 +109,9 @@ def test_slider_page_saves_and_rejects_cross_site(ctl):
             post({})
         assert err.value.code == 403
         assert json.loads(post({"X-Radar": "1"}).read())["dials"]["variety"] == 10
+        with pytest.raises(urllib.error.HTTPError) as err:
+            post({"X-Radar": "1", "Host": "evil.example"})  # DNS rebinding
+        assert err.value.code == 403
     finally:
         httpd.shutdown()
 

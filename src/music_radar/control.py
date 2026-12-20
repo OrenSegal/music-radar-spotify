@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import subprocess
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from .config import AppSettings, load_feeds, load_settings
-from .dials import DIALS, dial_overrides, save_dials, save_radar
+from .config import ROOT_DIR, AppSettings, load_feeds, load_settings
+from .dials import DIALS, dial_overrides, remove_ban, save_ban, save_dials, save_radar
 from .digest import build_digest, digest_markdown
 from .pipeline import resolve_playlist_id, run_radar
 from .profile import load_profile, radar_settings, validate_profile
@@ -58,6 +60,8 @@ class Radar:
                      tz: str = "UTC") -> dict:
         if not name.replace("_", "").isalnum():
             raise ValueError("name must be letters, digits and underscores")
+        if name in self.profile["radars"]:
+            raise ValueError(f"radar {name!r} already exists; pick another name or change its dials")
         unknown = set(lanes or []) - set(self.lanes())
         if unknown:
             raise ValueError(f"unknown lanes {sorted(unknown)}; available: {self.lanes()}")
@@ -76,13 +80,18 @@ class Radar:
         save_radar(self.override_path, name, cfg)
         return {"created": name, "config": cfg, "saved_to": str(self.override_path)}
 
-    def preview(self, radar: str, limit: int = 15) -> dict:
-        res = run_radar(self.settings, self.profile, radar, dry_run=True)
+    def preview(self, radar: str, limit: int = 15, refresh: bool = True) -> dict:
+        res = run_radar(self.settings, self.profile, radar, dry_run=True, refresh_feeds=refresh)
         key = "selected" if "selected" in res else "candidates"
         return {"radar": radar, "mode": res["mode"], "tracks": res.get(key, [])[:limit],
                 "would_add": len(res.get("diff", {}).get("add", [])), "would_remove": res.get("diff", {}).get("remove_count", 0)}
 
     def run(self, radar: str) -> dict:
+        if self.profile.get("control", {}).get("run_via") == "github":
+            # One writer: the scheduled workflow owns the ledger and playlist ids, so ask it to run instead.
+            subprocess.run(["gh", "workflow", "run", "radar.yml", "-f", f"radar={radar}"], check=True, cwd=ROOT_DIR,
+                           capture_output=True, text=True, timeout=60)
+            return {"radar": radar, "mode": "dispatched", "note": "GitHub Actions is updating the playlist; it takes a minute or two."}
         res = run_radar(self.settings, self.profile, radar)
         return {"radar": radar, "mode": res["mode"], "playlist_id": res.get("playlist_id"),
                 "added": [f"{a['artist']} - {a['track']}" for a in res.get("diff", {}).get("add", [])],
@@ -96,11 +105,13 @@ class Radar:
                 for r in rows[:limit]]
 
     def ban(self, kind: str, value: str, days: Optional[int] = None) -> str:
-        self.store.add_ban(kind, value, days)
-        return f"banned {kind} {value}" + (f" for {days} days" if days else "")
+        # Kept in my-profile.json, not the local DB, so scheduled runs see it once the file is committed.
+        until = (datetime.now(timezone.utc) + timedelta(days=days)).date().isoformat() if days else None
+        save_ban(self.override_path, kind, value, until)
+        return f"banned {kind} {value}" + (f" until {until}" if until else "") + "; commit config/my-profile.json for scheduled runs"
 
     def unban(self, kind: str, value: str) -> bool:
-        return self.store.remove_ban(kind, value)
+        return remove_ban(self.override_path, kind, value) or self.store.remove_ban(kind, value)
 
     def digest(self, days: int = 7) -> str:
         return digest_markdown(build_digest(self.store, self.profile, days))
