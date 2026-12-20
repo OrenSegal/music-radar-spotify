@@ -73,7 +73,12 @@
   },
   "exclude": {
     "artists": [],
-    "title_patterns": [],
+    "title_patterns": [
+      "\\blive (from|at|in)\\b",
+      "\\(live\\)",
+      "\\boriginal (score|soundtrack)\\b",
+      "\\bkaraoke\\b"
+    ],
     "explicit": false
   },
   "radar_defaults": {

@@ -1,0 +1,9 @@
+{
+  "radars": {
+    "weekly": {
+      "name": "Music Radar: Weekly",
+      "public": true,
+      "publish": true
+    }
+  }
+}
