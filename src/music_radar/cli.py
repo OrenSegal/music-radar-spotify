@@ -105,6 +105,11 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("profile", help="Print the merged Radar Profile (save it as a preset)")
     sub.add_parser("insights", help="Show learned source weights, bans and recent rejections")
 
+    p_pick = sub.add_parser("pick", help="Preview each radar that has no playlist yet and choose which ones to create")
+    p_pick.add_argument("--show", type=int, default=8, help="Tracks to show per preview")
+    p_appr = sub.add_parser("approve", help="Let radars create their Spotify playlists")
+    p_appr.add_argument("radars", nargs="+")
+    p_appr.add_argument("--undo", action="store_true", help="Withdraw approval")
     p_ban = sub.add_parser("ban", help="Keep an artist or track out of every radar")
     p_ban.add_argument("kind", choices=["artist", "track"])
     p_ban.add_argument("value", help="Artist name or Spotify track id")
@@ -334,6 +339,35 @@ def main(argv: list[str] | None = None) -> int:
                 "bans": store.list_bans(),
             }
         )
+        return 0
+
+    if args.command in ("pick", "approve"):
+        from .control import Radar as Control
+
+        ctl = Control()
+        if args.command == "approve":
+            for r in args.radars:
+                print(ctl.approve(r, not args.undo))
+            return 0
+        waiting = [n for n, r in ctl.radars().items() if r["awaiting_approval"]]
+        if not waiting:
+            print("Every radar already has its playlist (or approval).")
+            return 0
+        fetched = False
+        for n in waiting:
+            print(f"\n== {ctl.profile['radars'][n].get('name', n)} ({n}) ==")
+            try:
+                prev = run_radar(settings, profile, n, dry_run=True, refresh_feeds=not fetched)
+                fetched = True
+            except Exception as exc:
+                print(f"  preview failed: {exc}")
+                continue
+            adds = prev.get("diff", {}).get("add", [])
+            for a in adds[: args.show]:
+                print(f"  {a['artist']} - {a['track']}  ({a.get('why', '')})")
+            print(f"  {len(adds)} tracks in all")
+            if input("Create this playlist? [y/N] ").strip().lower().startswith("y"):
+                print(" ", ctl.approve(n))
         return 0
 
     if args.command == "ban":

@@ -81,6 +81,12 @@ def save_ban(path: Path, kind: str, value: str, until: str | None) -> None:
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
+def save_approval(path: Path, radar: str, approved: bool) -> None:
+    data = _load(path)
+    data.setdefault("radars", {}).setdefault(radar, {})["approved"] = approved
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
 def remove_ban(path: Path, kind: str, value: str) -> bool:
     data = _load(path)
     before = data.get("bans", [])

@@ -59,6 +59,12 @@ def effective_due(profile: dict, store) -> list[str]:
                # Self-healing: a radar whose playlist ended up empty (failed or rate-limited run) retries before its slot.
                if n not in due and n in last_runs and now - last_runs[n] >= refill_after and not store.active_track_ids(n)]
     due = refills + due  # refills first, so a radar of radars due in the same tick sees them filled
+    from .storage import needs_approval
+
+    waiting = [n for n in due if n in profile.get("radars", {}) and needs_approval(profile, profile["radars"][n], n, store)]
+    if waiting:  # unapproved new playlists don't run on a schedule: preview them with "music-radar pick"
+        print(f"Waiting for approval: {' '.join(waiting)}", file=sys.stderr)
+        due = [n for n in due if n not in waiting]
     cooldown = store.cooldown_until()
     if cooldown:
         print(f"Spotify cooldown until {cooldown.isoformat()}; skipping radars: {' '.join(due) or 'none'}", file=sys.stderr)

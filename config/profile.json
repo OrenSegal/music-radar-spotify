@@ -107,6 +107,10 @@
     "_diversity_doc": "max_source_share / max_group_share: the most of a drop one outlet / one genre lane (feeds.json 'group') may fill. Soft: they're relaxed only if the drop would otherwise be short. source_groups: limit a radar to some lanes, e.g. ['jazz', 'global'].",
     "publish": false
   },
+  "approval": {
+    "_doc": "new_playlists: a radar with no playlist yet only previews until you approve it (music-radar pick / approve, the assistant's approve_radar, or the slider page).",
+    "new_playlists": true
+  },
   "scheduler": {
     "_doc": "The hourly workflow runs each radar whose schedule slot has passed and that hasn't run since. grace_hours covers late cron starts and retries a failed run.",
     "grace_hours": 12

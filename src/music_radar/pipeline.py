@@ -24,7 +24,7 @@ from .parser import parse_article_metadata
 from .profile import radar_settings
 from .scorer import normalize_token, rank_weekly_releases
 from .spotify import SpotifyClient, match_from_track
-from .storage import StateStore
+from .storage import StateStore, needs_approval, resolve_playlist_id
 
 logger = logging.getLogger(__name__)
 
@@ -835,21 +835,6 @@ def _default_description(feeds_names: list[str], radar: dict, site_url: str = ""
     return f"{radar['name']}: new music picked from {names} and more.{more}"[:300]
 
 
-def resolve_playlist_id(radar: dict, name: str, store: StateStore) -> str:
-    """Profile id, then the radar's env var, then the RADAR_PLAYLIST_IDS JSON map, then the id we created earlier."""
-    try:
-        id_map = json.loads(os.getenv("RADAR_PLAYLIST_IDS", "") or "{}")
-    except ValueError:
-        logger.warning("RADAR_PLAYLIST_IDS is not valid JSON; ignoring it")
-        id_map = {}
-    return (
-        radar.get("playlist_id")
-        or os.getenv(radar.get("playlist_env", ""), "").strip()
-        or str(id_map.get(name, "")).strip()
-        or store.get_playlist_id(name)
-    )
-
-
 def _sync_likes(spotify: SpotifyClient, store: StateStore, days: int) -> int:
     """Mark ledger tracks you saved to Liked Songs: the strongest positive signal there is."""
     rows = [r for r in store.recent_ledger(days) if not r["loved"]]
@@ -944,6 +929,10 @@ def run_radar(
 
     known_id = store.get_playlist_id(name)
     playlist_id = resolve_playlist_id(radar, name, store)
+    awaiting = not dry_run and needs_approval(profile, radar, name, store)
+    if awaiting:
+        dry_run = True  # preview only: a new playlist waits for "music-radar approve <radar>"
+        logger.warning("Radar %r has no playlist yet and isn't approved; previewing only", name)
     created = False
     if not playlist_id and not dry_run and not picks:
         logger.warning("Radar %r found no candidates; not creating an empty playlist", name)
@@ -1028,6 +1017,7 @@ def run_radar(
     )
     by_id = {p.match.track_id: p for p in selected}
     result = {
+        "awaiting_approval": awaiting,
         **base,
         "mode": "dry_run" if dry_run else "live",
         "playlist_id": playlist_id,
@@ -1086,10 +1076,11 @@ def run_radar(
     # Cover: always on a playlist the radar just made; on others only with "cover": true, so we never replace yours.
     if plan["write"] and (created or radar.get("cover")) and "ugc-image-upload" in getattr(spotify, "granted_scopes", set()):
         try:
-            from .site import cover_jpeg
+            from .site import album_art, cover_jpeg
 
             host = (profile.get("site", {}).get("url") or "").split("//")[-1].strip("/")
-            jpeg = cover_jpeg(radar["name"], host or f"Updated {datetime.now(timezone.utc):%b %d}")
+            art = album_art(spotify.get_playlist_tracks(playlist_id)) if radar.get("cover_art", True) else []
+            jpeg = cover_jpeg(radar["name"], host or f"Updated {datetime.now(timezone.utc):%b %d}", art)
             if jpeg:
                 spotify.upload_cover(playlist_id, jpeg)
         except Exception as exc:  # cosmetic; never fail or rerun a radar over it

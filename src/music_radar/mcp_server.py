@@ -50,6 +50,11 @@ def build_server(radar: Optional[Radar] = None):
         return r.why(query)
 
     @server.tool()
+    def approve_radar(radar: str, approved: bool = True) -> str:
+        """Allow a radar to create its Spotify playlist. New playlists wait for this; preview_radar first to see the picks."""
+        return r.approve(radar, approved)
+
+    @server.tool()
     def ban(kind: str, value: str, days: Optional[int] = None) -> str:
         """Keep an artist (kind='artist', name) or track (kind='track', Spotify id) out of every radar. days=None is forever."""
         if kind not in ("artist", "track"):

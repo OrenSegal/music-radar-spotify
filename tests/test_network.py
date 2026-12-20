@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -90,6 +92,42 @@ def test_cooldown_and_refill(tmp_path, profile):  # noqa: F811
     assert "empty" in effective_due(profile, store)
     store.set_cooldown(3600)
     assert effective_due(profile, store) == []
+
+
+@pytest.mark.approval
+def test_new_playlist_waits_for_approval(env, tmp_path):  # noqa: F811
+    from music_radar.schedule import effective_due
+
+    settings, prof, fake = env
+    created = []
+    fake.ensure_playlist = lambda *a, **k: created.append(1) or "new"
+    res = run_radar(settings, prof, "weekly", refresh_feeds=False)
+    assert res["awaiting_approval"] and res["mode"] == "dry_run" and created == []
+    store = StateStore(settings.db_path)
+    prof["radars"]["weekly"]["schedule"] = {"tz": "UTC", "days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], "hour": 0}
+    assert "weekly" not in effective_due(prof, store)
+    prof["radars"]["weekly"]["approved"] = True
+    assert "weekly" in effective_due(prof, store)
+    run_radar(settings, prof, "weekly", refresh_feeds=False)
+    assert created == [1]
+
+
+def test_cover_with_and_without_art():
+    from io import BytesIO
+
+    from PIL import Image
+
+    from music_radar.site import cover_jpeg
+
+    def tile(c):
+        b = BytesIO()
+        Image.new("RGB", (300, 300), c).save(b, "JPEG")
+        return b.getvalue()
+
+    for art in ([tile((200, 0, 0)), tile((0, 200, 0)), tile((0, 0, 200)), b"not an image", tile((9, 9, 9))], [], None):
+        j = cover_jpeg("Music Radar: Folk & Americana", "example.github.io/radar", art)
+        assert j[:2] == b"\xff\xd8" and len(j) < 256_000
+        assert Image.open(BytesIO(j)).size == (640, 640)
 
 
 def test_scene_radar_from_path(ctl):  # noqa: F811

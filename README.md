@@ -47,6 +47,21 @@ Save, preview, done. Every slider starts at 50, which means "the defaults", and 
 | `radio` | Tracks that KEXP, BBC 6 Music and KCRW played this week, new releases first; more stations count for more. | Wednesday 15:00 UTC |
 | `fresh` | New releases from ListenBrainz (MusicBrainz data) with your tags, press coverage counting extra. Long-tail by nature. | Saturday 15:00 UTC |
 
+### You pick which playlists get made
+
+A radar that has no Spotify playlist yet only previews. Nothing is created until you approve it:
+
+```bash
+music-radar pick                 # previews each waiting radar and asks y/n
+music-radar approve network      # or approve by name
+```
+
+Your assistant can do the same (`preview_radar`, then `approve_radar`), and the slider page shows a "Create this playlist" checkbox. Approval is saved in `config/my-profile.json`; commit it so scheduled runs see it. Unapproved radars don't run on the schedule at all. To go back to creating playlists right away, set `"approval": {"new_playlists": false}`.
+
+Covers are made from the album art of the radar's first picks, with the radar's name and a colour of its own. Set `"cover_art": false` on a radar for a plain cover, or leave `"cover"` off to keep your own image.
+
+See [docs/FEATURES.md](docs/FEATURES.md) for the full feature list ([Hebrew](docs/FEATURES.he.md)).
+
 ### Scene radars and the radar of radars
 
 A **scene** radar blends three signals for one scene: press in its lanes, what its radio stations play, and new releases with its tags. A track that shows up in more than one signal gets all their scores added, so agreement rises to the top. Each reason line shows where a track came from, for example "1 outlet: DJ Mag; played 2x on NTS".

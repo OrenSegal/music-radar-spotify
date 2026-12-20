@@ -20,13 +20,18 @@ input[type=range]{width:100%}select,button{font:inherit;padding:8px 12px;border-
 <label for="discovery">Discovery</label><input id="discovery" type="range" min="0" max="100"><div class="ends"><span>artists I know</span><span>new names</span></div>
 <label for="variety">Variety</label><input id="variety" type="range" min="0" max="100"><div class="ends"><span>the consensus picks</span><span>every outlet and genre</span></div>
 <label for="freshness">Freshness</label><input id="freshness" type="range" min="0" max="100"><div class="ends"><span>deep cuts</span><span>just released</span></div>
+<p id="ok" hidden><label><input type="checkbox" id="approve"> Create this playlist in Spotify on the next run</label></p>
 <button id="save">Save</button><button id="preview">Preview</button><div id="out" role="status" aria-live="polite"></div>
 <script>
 const radars = __RADARS__, $ = id => document.getElementById(id), dials = ["discovery","variety","freshness"];
 const post = (path, body) => fetch(path, {method:"POST", headers:{"Content-Type":"application/json","X-Radar":"1"}, body:JSON.stringify(body)}).then(r => r.json());
 for (const [k, r] of Object.entries(radars)) $("radar").add(new Option(r.name, k));
 function load(){ if (typeof moved !== "undefined") moved.clear(); const r = radars[$("radar").value]; dials.forEach(d => $(d).value = r.dials[d]);
-  $("pl").hidden = !r.playlist; if (r.playlist) $("pl").href = r.playlist; $("out").textContent = ""; }
+  $("pl").hidden = !r.playlist; if (r.playlist) $("pl").href = r.playlist; $("out").textContent = "";
+  $("ok").hidden = !!r.playlist; $("approve").checked = !!r.approved; }
+$("approve").onchange = async () => { const k = $("radar").value, on = $("approve").checked;
+  const res = await post("/approve", {radar:k, approved:on}); if (res.error) { $("out").textContent = res.error; return; }
+  radars[k].approved = on; $("out").textContent = on ? "Approved. The playlist is made on the next run." : "Not approved."; };
 $("radar").onchange = load; load();
 const moved = new Set(); dials.forEach(d => $(d).oninput = () => moved.add(d));
 $("save").onclick = async () => { const body = {radar:$("radar").value}; moved.forEach(d => body[d] = +$(d).value);
@@ -74,6 +79,8 @@ def make_handler(radar: Radar):
                 name = body.pop("radar")
                 if self.path == "/dials":
                     result = radar.set_dials(name, **{k: body.get(k) for k in ("discovery", "variety", "freshness")})
+                elif self.path == "/approve":
+                    result = {"message": radar.approve(name, bool(body.get("approved", True)))}
                 elif self.path == "/preview":
                     result = radar.preview(name)
                 else:

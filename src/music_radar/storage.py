@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import logging
+import os
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -13,6 +15,31 @@ from .models import Article
 
 def _ban_key(kind: str, value: str) -> str:
     return value.strip().lower() if kind == "artist" else value.strip()  # Spotify ids are case-sensitive
+
+
+logger = logging.getLogger(__name__)
+
+
+def resolve_playlist_id(radar: dict, name: str, store: StateStore) -> str:
+    """Profile id, then the radar's env var, then the RADAR_PLAYLIST_IDS JSON map, then the id we created earlier."""
+    try:
+        id_map = json.loads(os.getenv("RADAR_PLAYLIST_IDS", "") or "{}")
+    except ValueError:
+        logger.warning("RADAR_PLAYLIST_IDS is not valid JSON; ignoring it")
+        id_map = {}
+    return (
+        radar.get("playlist_id")
+        or os.getenv(radar.get("playlist_env", ""), "").strip()
+        or str(id_map.get(name, "")).strip()
+        or store.get_playlist_id(name)
+    )
+
+
+def needs_approval(profile: dict, radar: dict, name: str, store: "StateStore") -> bool:
+    """A radar with no playlist yet creates one only once approved (profile approval.new_playlists, default on)."""
+    if not (profile.get("approval") or {}).get("new_playlists", True) or radar.get("approved"):
+        return False
+    return not resolve_playlist_id(radar, name, store)
 
 
 class StateStore:

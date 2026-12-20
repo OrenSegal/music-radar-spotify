@@ -110,12 +110,14 @@ def share_card(path: Path, title: str, subtitle: str, lines: list[str]) -> bool:
     return True
 
 
-def cover_jpeg(title: str, subtitle: str) -> bytes | None:
-    """640x640 playlist cover (Spotify caps uploads at 256 KB). None without Pillow."""
+def cover_jpeg(title: str, subtitle: str, art: list[bytes] | None = None) -> bytes | None:
+    """640x640 playlist cover (Spotify caps uploads at 256 KB): a 2x2 mosaic of the picks' album art under a dark
+    fade, the radar's name in large type and a colour band of its own. Plain gradient when no art. None without Pillow."""
     try:
+        import hashlib
         from io import BytesIO
 
-        from PIL import Image, ImageDraw, ImageFont
+        from PIL import Image, ImageDraw, ImageFilter, ImageFont
     except ImportError:
         return None
 
@@ -125,25 +127,80 @@ def cover_jpeg(title: str, subtitle: str) -> bytes | None:
         except TypeError:
             return ImageFont.load_default()
 
-    img = Image.new("RGB", (640, 640), (17, 17, 17))
+    S = 640
+    h = int(hashlib.sha1(title.encode()).hexdigest()[:6], 16)  # stable accent colour per radar name
+    accent = tuple(60 + (h >> s & 0xFF) * 195 // 255 for s in (16, 8, 0))
+    tiles = []
+    for raw in (art or [])[:4]:
+        try:
+            tiles.append(Image.open(BytesIO(raw)).convert("RGB").resize((S // 2, S // 2)))
+        except Exception:  # a broken image just drops out of the mosaic
+            continue
+    if len(tiles) >= 4:
+        img = Image.new("RGB", (S, S))
+        for i, t in enumerate(tiles[:4]):
+            img.paste(t, ((i % 2) * S // 2, (i // 2) * S // 2))
+    elif tiles:
+        img = tiles[0].resize((S, S))
+    else:
+        img = Image.new("RGB", (S, S), (16, 16, 16))
+        from PIL import ImageOps
+
+        glow = ImageOps.invert(Image.radial_gradient("L").resize((2 * S, 2 * S)).crop((0, S, S, 2 * S)))  # top-right glow
+        img = Image.composite(Image.new("RGB", (S, S), accent), img, glow.point(lambda v: int(v * 0.75)))
+    if tiles:
+        img = img.filter(ImageFilter.GaussianBlur(1.2))
+    # Dark fade over the lower part keeps the title readable on any artwork.
+    fade = Image.linear_gradient("L").resize((S, S)).point(lambda v: min(235, max(0, (v - 40) * 255 // 150)))
+    img = Image.composite(Image.new("RGB", (S, S), (8, 8, 8)), img, fade)
     d = ImageDraw.Draw(img)
-    d.rectangle([0, 600, 640, 640], fill=(29, 185, 84))
+    words = title.replace("Music Radar:", "").strip() or title
     lines, cur = [], ""
-    for w in title.split():  # wrap the title into at most four lines
-        if len(cur) + len(w) + 1 > 14 and cur:
+    for w in words.split():  # wrap into at most three lines
+        if len(cur) + len(w) + 1 > 13 and cur:
             lines.append(cur)
             cur = w
         else:
             cur = f"{cur} {w}".strip()
     lines.append(cur)
-    y = 60
-    for line in lines[:4]:
-        d.text((48, y), line, font=font(72), fill=(255, 255, 255))
-        y += 90
-    d.text((48, 520), subtitle[:30], font=font(32), fill=(170, 170, 170))
+    lines = lines[:3]
+    size = 96 if max(len(x) for x in lines) <= 9 else 76
+    y = S - 70 - size * len(lines)
+    d.rectangle([40, y - 34, 112, y - 24], fill=accent)
+    d.text((40, y - 74), "MUSIC RADAR", font=font(30), fill=(235, 235, 235))
+    for line in lines:
+        d.text((40, y), line, font=font(size), fill=(255, 255, 255))
+        y += size
+    d.text((40, S - 52), subtitle[:40], font=font(24), fill=(190, 190, 190))
     buf = BytesIO()
-    img.save(buf, "JPEG", quality=85)
+    img.save(buf, "JPEG", quality=86)
+    if buf.tell() > 250_000:
+        buf = BytesIO()
+        img.save(buf, "JPEG", quality=70)
     return buf.getvalue()
+
+
+def album_art(tracks: list[dict], session=None, limit: int = 4) -> list[bytes]:
+    """Distinct album images (about 300 px) for the first tracks; failed downloads are skipped."""
+    import requests
+
+    session = session or requests.Session()
+    seen, out = set(), []
+    for t in tracks:
+        imgs = sorted((t.get("album") or {}).get("images") or [], key=lambda i: abs((i.get("width") or 300) - 300))
+        url = imgs[0]["url"] if imgs else ""
+        if not url.startswith("https://") or url in seen:
+            continue
+        seen.add(url)
+        try:
+            r = session.get(url, timeout=10)
+            if r.ok:
+                out.append(r.content)
+        except requests.RequestException:
+            continue
+        if len(out) >= limit:
+            break
+    return out
 
 
 GALLERY_JS = """<script>

@@ -7,9 +7,9 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from .config import ROOT_DIR, AppSettings, load_feeds, load_settings
-from .dials import DIALS, dial_overrides, remove_ban, save_ban, save_dials, save_radar
+from .dials import DIALS, dial_overrides, remove_ban, save_ban, save_dials, save_radar, save_approval
 from .digest import build_digest, digest_markdown
-from .pipeline import resolve_playlist_id, run_radar
+from .pipeline import resolve_playlist_id, run_radar, needs_approval
 from .profile import load_profile, radar_settings, validate_profile
 from .storage import StateStore
 
@@ -43,6 +43,8 @@ class Radar:
                 "lanes": r.get("source_groups") or "all",
                 "playlist": f"https://open.spotify.com/playlist/{pid}" if pid else None,
                 "last_run": last[n].isoformat() if n in last else None,
+                "awaiting_approval": needs_approval(prof, r, n, store),
+                "approved": bool(r.get("approved")),
             }
         return out
 
@@ -124,6 +126,15 @@ class Radar:
         return [{"radar": r["radar"], "artist": r["artist"], "track": r["track_name"], "why": r["why"], "added": r["added_at"][:10],
                  "status": "liked" if r["loved"] else (f"removed by {r['removed_by']}" if r["removed_by"] else "on playlist")}
                 for r in rows[:limit]]
+
+    def approve(self, radar: str, approved: bool = True) -> str:
+        """Let a radar create its Spotify playlist on its next run (or stop a not-yet-created one from being made)."""
+        if radar not in self.profile["radars"]:
+            raise KeyError(f"unknown radar {radar!r}")
+        save_approval(self.override_path, radar, approved)
+        self.profile["radars"][radar]["approved"] = approved
+        verb = "approved" if approved else "unapproved"
+        return f"{verb} {radar}; commit config/my-profile.json for scheduled runs"
 
     def ban(self, kind: str, value: str, days: Optional[int] = None) -> str:
         # Kept in my-profile.json, not the local DB, so scheduled runs see it once the file is committed.
