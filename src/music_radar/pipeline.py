@@ -378,6 +378,11 @@ def _resolve_seed(spotify: SpotifyClient, radar: dict, articles: list[Article]) 
     return picks
 
 
+def _station_family(station: str) -> str:
+    """nts:techno and nts:house are the same station for counting agreement."""
+    return "nts" if station.startswith("nts") else station
+
+
 def _lookback_days(radar: dict) -> float:
     return radar["lookback_hours"] / 24 if radar.get("lookback_hours") else float(radar.get("lookback_days", 7))
 
@@ -388,11 +393,16 @@ def _radio_pool(store: StateStore, radar: dict) -> list[dict]:
 
     groups: dict[tuple[str, str], dict] = {}
     cutoff = (date.today() - timedelta(days=radar["max_release_age_days"])).isoformat()
+    seen_plays: set[tuple] = set()
     for p in store.plays_since(_lookback_days(radar), radar.get("stations") or None):
-        g = groups.setdefault((_norm(p["artist"]), _norm(p["title"])), {"artist": p["artist"], "title": p["title"],
-                                                                          "plays": 0, "stations": set(), "released": ""})
+        fam = _station_family(p["station"])
+        key = (_norm(p["artist"]), _norm(p["title"]))
+        if (key, fam, p["played_at"]) in seen_plays:
+            continue  # one NTS show matched by two genre filters is still one play
+        seen_plays.add((key, fam, p["played_at"]))
+        g = groups.setdefault(key, {"artist": p["artist"], "title": p["title"], "plays": 0, "stations": set(), "released": ""})
         g["plays"] += 1
-        g["stations"].add(p["station"])
+        g["stations"].add(fam)
         g["released"] = max(g["released"], (p.get("release_date") or "")[:10])
     # A station-reported release date settles age early (KEXP, FIP year); undated plays wait for Spotify's date.
     groups = {k: g for k, g in groups.items() if not g["released"] or len(g["released"]) < 10 and g["released"] >= cutoff[:4]
@@ -432,7 +442,8 @@ def _fresh_pool(radar: dict, articles: list[Article]) -> list[dict]:
     for r in fresh_releases(requests.Session(), max(1, round(_lookback_days(radar)))):
         kind = _LB_KINDS.get(r.get("release_group_primary_type") or "", "")
         tags = [t.lower() for t in r.get("release_tags") or []]
-        hits = [w for w in want if any(w in t for t in tags)] if want else tags[:3]  # distinct wanted tags, not tag spam
+        # Distinct wanted tags matched as whole words ("electro" doesn't match "electronic").
+        hits = [w for w in want if any(re.search(rf"\b{re.escape(w)}\b", t) for t in tags)] if want else tags[:3]
         if kind not in radar["release_kinds"] or (want and not hits):
             continue
         outlets = covered.get(_norm(r["artist_credit_name"]), set())
@@ -482,8 +493,63 @@ def similar_to_liked(store: StateStore, profile: dict, days: int) -> dict[str, s
 def radio_rotation(store: StateStore, profile: dict, days: float) -> dict[str, set[str]]:
     out: dict[str, set[str]] = {}
     for p in store.plays_since(days):
-        out.setdefault(_norm(p["artist"]), set()).add(p["station"])
+        out.setdefault(_norm(p["artist"]), set()).add(_station_family(p["station"]))
     return out
+
+
+def _merge_picks(picks: list[Pick]) -> list[Pick]:
+    """Same track from several signals: one pick, scores added, reasons joined. Agreement between sources wins."""
+    by_id: dict[str, Pick] = {}
+    for p in picks:
+        cur = by_id.get(p.match.track_id)
+        if cur is None:
+            by_id[p.match.track_id] = p
+        else:
+            cur.score += p.score
+            cur.source_ids = sorted(set(cur.source_ids) | set(p.source_ids))
+            cur.why += [w for w in p.why if w not in cur.why]
+    return list(by_id.values())
+
+
+def _resolve_scene(spotify: SpotifyClient, store: StateStore, radar: dict, ranked: list[RankedRelease],
+                   articles: list[Article]) -> list[Pick]:
+    """Press in the scene's lanes + what its stations play + new releases with its tags, merged."""
+    picks = _resolve_press(spotify, ranked)
+    if radar.get("stations"):
+        picks += _resolve_pool(spotify, _radio_pool(store, radar))
+    if radar.get("tags"):
+        picks += _resolve_pool(spotify, _fresh_pool(radar, articles))
+    return _merge_picks(picks)
+
+
+def _resolve_network(spotify: SpotifyClient, radar: dict, profile: dict, name: str) -> list[Pick]:
+    """Radar of radars: tracks that other public radars (and your own, optionally) are playing; more radars, higher."""
+    from .signals import network_sites, network_tracks
+
+    site = profile.get("site", {})
+    own = (site.get("url") or os.getenv("SITE_URL", "")).rstrip("/")
+    session = requests.Session()
+    sites = network_sites(session, site.get("topic", "music-radar-spotify"), os.getenv("GITHUB_TOKEN", ""))
+    if own and radar.get("include_own", True):
+        sites.append(own)
+    elif own:
+        sites = [s for s in sites if s != own]
+    skip = {f"{own.split('//')[-1]}/{name}"} if own else set()  # never feed on itself
+    tracks = network_tracks(session, sites, skip)
+    min_radars = int(radar.get("min_radars", 1))
+    ranked_ids = sorted((t for t in tracks.items() if len(t[1]["radars"]) >= min_radars),
+                        key=lambda t: len(t[1]["radars"]), reverse=True)[: radar["candidate_pool"]]
+    picks: list[Pick] = []
+    for tid, t in ranked_ids:
+        try:
+            match = spotify.get_track(tid)
+        except requests.RequestException:
+            continue
+        n = len(t["radars"])
+        names = ", ".join(sorted(t["names"])[:3])
+        picks.append(Pick(match, 3.0 * n, sorted(f"radar:{r}" for r in t["radars"]),
+                          [f"on {n} radar{'s' if n != 1 else ''}: {names}"], ignore_age=True))
+    return picks
 
 
 def _add_deep_cuts(spotify: SpotifyClient, picks: list[Pick], radar: dict) -> list[Pick]:
@@ -809,7 +875,7 @@ def run_radar(
 ) -> dict:
     """Run one radar. `decide` (used by 'cli triage') can drop or reorder picks before anything is written."""
     radar = radar_settings(profile, name)
-    is_press = radar["type"] in ("press", "albums", "seed", "radio", "fresh")  # radio and fresh scan too: plays, coverage
+    is_press = radar["type"] in ("press", "albums", "seed", "radio", "fresh", "scene")  # radio and fresh scan too: plays, coverage
     if refresh_feeds and is_press:
         scan_and_store(settings, profile)
 
@@ -836,7 +902,7 @@ def run_radar(
         ]
         ranked = rank_weekly_releases(
             articles, source_weights=weights, top_n=radar["candidate_pool"], scoring=profile["scoring"]
-        ) if radar["type"] not in ("seed", "radio", "fresh") else []
+        ) if radar["type"] not in ("seed", "radio", "fresh", "network") else []
         _artist_buzz(ranked, articles, float(profile["scoring"].get("artist_buzz_weight", 1.5)))
     base = {"radar": name, "type": radar["type"], "articles_considered": len(articles), "learned_source_weights": learned}
     pool = _radio_pool(store, radar) if radar["type"] == "radio" else _fresh_pool(radar, articles) if radar["type"] == "fresh" else []
@@ -866,6 +932,10 @@ def run_radar(
         picks = _resolve_best_of(store, radar, name)
     elif radar["type"] in ("radio", "fresh"):
         picks = _resolve_pool(spotify, pool)
+    elif radar["type"] == "scene":
+        picks = _resolve_scene(spotify, store, radar, ranked, articles)
+    elif radar["type"] == "network":
+        picks = _resolve_network(spotify, radar, profile, name)
     else:
         picks = _resolve_playlists(spotify, radar, profile, learned)
     picks += _add_deep_cuts(spotify, picks, radar)

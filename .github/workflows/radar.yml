@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       radar:
-        description: "Radar to run now (blank = whatever is due)"
+        description: "Radars to run now, space-separated (blank = whatever is due)"
         required: false
         default: ""
       dry_run:
@@ -34,7 +34,7 @@ env:
 jobs:
   radar:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 40
     outputs:
       site: ${{ steps.site.outcome }}
     steps:
@@ -90,6 +90,7 @@ jobs:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           NOTIFY_WEBHOOK_URL: ${{ secrets.NOTIFY_WEBHOOK_URL }}
           RADAR: ${{ inputs.radar }}
+          GITHUB_TOKEN: ${{ github.token }}  # read-only topic search for the radar of radars
           DRY_RUN: ${{ inputs.dry_run }}
           RUN_SUMMARY: ${{ vars.RUN_SUMMARY }}
         run: |
@@ -98,7 +99,13 @@ jobs:
           # Summaries list track names; they show in run logs, which are public on a public repo.
           [ "$RUN_SUMMARY" = "true" ] && args+=(--summary "$GITHUB_STEP_SUMMARY")
           if [ -n "$RADAR" ]; then
-            PYTHONPATH=src python -m music_radar.cli run "$RADAR" "${args[@]}"
+            failed=0
+            fetch=()
+            for r in $RADAR; do  # space-separated list allowed; one feed and radio scan serves them all
+              PYTHONPATH=src python -m music_radar.cli run "$r" "${args[@]}" "${fetch[@]}" || failed=1
+              fetch=(--no-fetch)
+            done
+            exit $failed
           else
             PYTHONPATH=src python -m music_radar.cli run-due "${args[@]}"
           fi

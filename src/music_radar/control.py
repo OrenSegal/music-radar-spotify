@@ -60,16 +60,16 @@ class Radar:
 
     def create_radar(self, name: str, title: str = "", lanes: Optional[list[str]] = None, seed_artists: Optional[list[str]] = None,
                      seed_playlists: Optional[list[str]] = None, max_tracks: int = 20, weekday: str = "fri", hour: int = 9,
-                     tz: str = "UTC", path: Optional[str] = None, kind: str = "press") -> dict:
-        """kind with a path: press (outlets in its lanes, radio as a bonus), radio (its stations) or fresh (its tags)."""
+                     tz: str = "UTC", path: Optional[str] = None, kind: str = "scene") -> dict:
+        """kind with a path: scene (all its signals blended), press (outlets in its lanes), radio (its stations) or fresh (its tags)."""
         if path:
             p = self.paths().get(path)
             if not p:
                 raise ValueError(f"unknown path {path!r}; available: {sorted(self.paths())}")
-            if kind not in ("press", "radio", "fresh"):
-                raise ValueError("kind must be press, radio or fresh")
+            if kind not in ("press", "radio", "fresh", "scene"):
+                raise ValueError("kind must be scene, press, radio or fresh")
             lanes = lanes or p.get("lanes") or None
-            title = title or (p["title"] if kind == "press" else f"{p['title']} ({kind})")
+            title = title or (p["title"] if kind in ("press", "scene") else f"{p['title']} ({kind})")
         title = title or name.replace("_", " ").title()
         if not name.replace("_", "").isalnum():
             raise ValueError("name must be letters, digits and underscores")
@@ -85,11 +85,13 @@ class Radar:
             cfg |= {"type": "seed", "seed_artists": seed_artists, "lookback_days": 14}
         elif path and kind == "radio":
             cfg |= {"type": "radio", "lookback_days": 7, "max_release_age_days": 120}
+        elif path and kind == "scene":
+            cfg |= {"type": "scene", "lookback_days": 7, "max_release_age_days": 90, "tags": self.paths()[path]["tags"]}
         elif path and kind == "fresh":
             cfg |= {"type": "fresh", "lookback_days": 7, "tags": self.paths()[path]["tags"]}
         else:
             cfg |= {"type": "press", "lookback_days": 7}
-        if lanes and cfg["type"] == "press":
+        if lanes and cfg["type"] in ("press", "scene"):
             cfg["source_groups"] = lanes
         if path:
             cfg["stations"] = self.paths()[path].get("stations", [])  # polled on scans; on-air bonus everywhere

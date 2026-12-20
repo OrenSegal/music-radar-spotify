@@ -185,6 +185,9 @@ class SpotifyClient:
         t = tracks[zlib.crc32(f"{salt}:{pick['id']}".encode()) % len(tracks)]
         return match_from_track({**t, "album": pick})
 
+    def get_track(self, track_id: str):
+        return match_from_track(self._request("GET", f"/tracks/{track_id}"))
+
     def upload_cover(self, playlist_id: str, jpeg: bytes) -> None:
         import base64
 

@@ -124,7 +124,7 @@ def main(argv: list[str] | None = None) -> int:
     p_new = sub.add_parser("new", help="Add a radar, e.g. new techno --path electronic --kind radio")
     p_new.add_argument("name")
     p_new.add_argument("--path", help="scene bundle from the profile's paths")
-    p_new.add_argument("--kind", default="press", choices=["press", "radio", "fresh"])
+    p_new.add_argument("--kind", default="scene", choices=["scene", "press", "radio", "fresh"])
     p_new.add_argument("--title", default="")
     p_new.add_argument("--day", default="fri")
     p_new.add_argument("--hour", type=int, default=9)

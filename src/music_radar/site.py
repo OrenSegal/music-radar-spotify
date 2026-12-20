@@ -224,7 +224,10 @@ def build_site(store: StateStore, profile: dict, out: Path, playlist_ids: dict[s
     (out / "index.html").write_text(_page(site.get("title", "Music Radar"), index, site, {"title": site.get("title", "Music Radar"), "description": intro, "url": base or None}), encoding="utf-8")
     all_rows.sort(key=lambda x: x["added_at"], reverse=True)
     (out / "feed.xml").write_text(_rss(site.get("title", "Music Radar"), base or "/", all_rows), encoding="utf-8")
-    (out / "radars.json").write_text(json.dumps(
-        {n: {"name": radar_settings(profile, n)["name"], "playlist": playlist_ids.get(n, "")} for n in published}, indent=2
-    ))
+    # Other radars' "radar of radars" read this: current tracks per published radar (ids, artist, title only).
+    (out / "radars.json").write_text(json.dumps({
+        n: {"name": radar_settings(profile, n)["name"], "playlist": playlist_ids.get(n, ""),
+            "tracks": [{"id": x["track_id"], "artist": x["artist"], "title": x["track_name"]}
+                       for x in store.export_rows(n) if not x["removed_at"] and x["why"] != "adopted from existing playlist"][:100]}
+        for n in published}, indent=2))
     return published

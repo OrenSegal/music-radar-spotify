@@ -150,5 +150,42 @@ def similar_artists(session: requests.Session, mbid: str, limit: int = 25) -> Op
 
 
 
+def network_sites(session: requests.Session, topic: str, token: str = "") -> list[str]:
+    """Homepages of public radars, found through the GitHub topic (forks included). https only."""
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": UA}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    try:
+        r = session.get("https://api.github.com/search/repositories", timeout=20, headers=headers,
+                        params={"q": f"topic:{topic} fork:true", "sort": "updated", "per_page": 50})
+        r.raise_for_status()
+        items = r.json().get("items", [])
+    except (requests.RequestException, ValueError) as exc:
+        logger.warning("GitHub topic search failed: %s", exc)
+        return []
+    return [i["homepage"].rstrip("/") for i in items if (i.get("homepage") or "").startswith("https://")]
+
+
+def network_tracks(session: requests.Session, sites: list[str], skip: set[str]) -> dict[str, dict]:
+    """track id -> {artist, title, radars: {"site/radar", ...}} across every public radar's radars.json."""
+    out: dict[str, dict] = {}
+    for site in dict.fromkeys(sites):
+        data = _get(session, f"{site}/radars.json")
+        if not isinstance(data, dict):
+            continue
+        for key, r in data.items():
+            label = f"{site.split('//')[-1]}/{key}"
+            if label in skip or not isinstance(r, dict):
+                continue
+            for t in r.get("tracks", [])[:100]:
+                tid = str(t.get("id", ""))
+                if tid.isalnum() and len(tid) == 22:  # Spotify ids only; ignore anything else a stranger publishes
+                    e = out.setdefault(tid, {"artist": str(t.get("artist", ""))[:200], "title": str(t.get("title", ""))[:200],
+                                             "radars": set(), "names": set()})
+                    e["radars"].add(label)
+                    e["names"].add(str(r.get("name", key))[:80])
+    return out
+
+
 def window_start(days: float) -> datetime:
     return datetime.now(timezone.utc) - timedelta(days=days)

@@ -62,12 +62,12 @@ def build_server(radar: Optional[Radar] = None):
         return "removed" if r.unban(kind, value) else "no such ban"
 
     @server.tool()
-    def create_radar(name: str, title: str = "", path: Optional[str] = None, kind: str = "press",
+    def create_radar(name: str, title: str = "", path: Optional[str] = None, kind: str = "scene",
                      lanes: Optional[list[str]] = None, seed_artists: Optional[list[str]] = None,
                      seed_playlists: Optional[list[str]] = None, max_tracks: int = 20, weekday: str = "fri",
                      hour: int = 9, tz: str = "UTC") -> dict:
-        """New weekly radar. Easiest: path (a scene from list_paths) with kind press (outlets), radio (what its stations
-        play) or fresh (new releases with its tags). Or: lanes limits outlets by genre; seed_artists follows their
+        """New weekly radar. Easiest: path (a scene from list_paths) with kind scene (outlets, stations and new releases
+        blended; best default), press, radio or fresh. Or: lanes limits outlets by genre; seed_artists follows their
         collaborators; seed_playlists (Spotify ids) pulls new releases from those playlists. Playlist is made on first run."""
         return r.create_radar(name, title, lanes, seed_artists, seed_playlists, max_tracks, weekday, hour, tz, path, kind)
 

@@ -9,6 +9,300 @@
       "publish": true,
       "update_description": true,
       "cover": true
+    },
+    "scene_indie": {
+      "name": "Music Radar: Indie",
+      "max_tracks": 20,
+      "schedule": {
+        "tz": "UTC",
+        "days": [
+          "tue"
+        ],
+        "hour": 13
+      },
+      "type": "scene",
+      "lookback_days": 7,
+      "max_release_age_days": 90,
+      "tags": [
+        "indie",
+        "rock",
+        "alternative",
+        "dream pop",
+        "shoegaze",
+        "post-punk"
+      ],
+      "source_groups": [
+        "indie",
+        "rock"
+      ],
+      "stations": [
+        "kexp",
+        "bbc6"
+      ],
+      "public": true,
+      "publish": true,
+      "update_description": true,
+      "cover": true
+    },
+    "scene_electronic": {
+      "name": "Music Radar: Electronic",
+      "max_tracks": 20,
+      "schedule": {
+        "tz": "UTC",
+        "days": [
+          "tue"
+        ],
+        "hour": 17
+      },
+      "type": "scene",
+      "lookback_days": 7,
+      "max_release_age_days": 90,
+      "tags": [
+        "electronic",
+        "house",
+        "techno",
+        "ambient",
+        "idm",
+        "jungle",
+        "drum and bass",
+        "dubstep",
+        "electro",
+        "breakbeat"
+      ],
+      "source_groups": [
+        "electronic"
+      ],
+      "stations": [
+        "nts:electronic",
+        "nts:techno",
+        "nts:house",
+        "somafm:beatblender",
+        "somafm:cliqhop",
+        "fip"
+      ],
+      "public": true,
+      "publish": true,
+      "update_description": true,
+      "cover": true
+    },
+    "scene_hiphop": {
+      "name": "Music Radar: Hip-Hop",
+      "max_tracks": 20,
+      "schedule": {
+        "tz": "UTC",
+        "days": [
+          "wed"
+        ],
+        "hour": 13
+      },
+      "type": "scene",
+      "lookback_days": 7,
+      "max_release_age_days": 90,
+      "tags": [
+        "hip hop",
+        "hip-hop",
+        "rap",
+        "trap",
+        "boom bap"
+      ],
+      "source_groups": [
+        "hiphop"
+      ],
+      "stations": [
+        "nts:hip hop",
+        "somafm:fluid",
+        "kcrw"
+      ],
+      "public": true,
+      "publish": true,
+      "update_description": true,
+      "cover": true
+    },
+    "scene_jazz": {
+      "name": "Music Radar: Jazz",
+      "max_tracks": 20,
+      "schedule": {
+        "tz": "UTC",
+        "days": [
+          "wed"
+        ],
+        "hour": 17
+      },
+      "type": "scene",
+      "lookback_days": 7,
+      "max_release_age_days": 90,
+      "tags": [
+        "jazz",
+        "spiritual jazz",
+        "free jazz",
+        "fusion"
+      ],
+      "source_groups": [
+        "jazz"
+      ],
+      "stations": [
+        "somafm:sonicuniverse",
+        "fip"
+      ],
+      "public": true,
+      "publish": true,
+      "update_description": true,
+      "cover": true
+    },
+    "scene_experimental": {
+      "name": "Music Radar: Experimental",
+      "max_tracks": 20,
+      "schedule": {
+        "tz": "UTC",
+        "days": [
+          "thu"
+        ],
+        "hour": 13
+      },
+      "type": "scene",
+      "lookback_days": 7,
+      "max_release_age_days": 90,
+      "tags": [
+        "experimental",
+        "noise",
+        "drone",
+        "avant-garde",
+        "musique concrète"
+      ],
+      "source_groups": [
+        "experimental"
+      ],
+      "stations": [
+        "nts:experimental",
+        "nts:ambient",
+        "somafm:dronezone"
+      ],
+      "public": true,
+      "publish": true,
+      "update_description": true,
+      "cover": true
+    },
+    "scene_folk": {
+      "name": "Music Radar: Folk & Americana",
+      "max_tracks": 20,
+      "schedule": {
+        "tz": "UTC",
+        "days": [
+          "thu"
+        ],
+        "hour": 17
+      },
+      "type": "scene",
+      "lookback_days": 7,
+      "max_release_age_days": 90,
+      "tags": [
+        "folk",
+        "americana",
+        "country",
+        "singer-songwriter",
+        "bluegrass"
+      ],
+      "source_groups": [
+        "folk",
+        "americana",
+        "country"
+      ],
+      "stations": [
+        "somafm:folkfwd",
+        "somafm:bootliquor"
+      ],
+      "public": true,
+      "publish": true,
+      "update_description": true,
+      "cover": true
+    },
+    "scene_metal": {
+      "name": "Music Radar: Heavy",
+      "max_tracks": 20,
+      "schedule": {
+        "tz": "UTC",
+        "days": [
+          "fri"
+        ],
+        "hour": 13
+      },
+      "type": "scene",
+      "lookback_days": 7,
+      "max_release_age_days": 90,
+      "tags": [
+        "metal",
+        "black metal",
+        "death metal",
+        "doom metal",
+        "hardcore",
+        "sludge"
+      ],
+      "source_groups": [
+        "metal"
+      ],
+      "stations": [
+        "somafm:metal"
+      ],
+      "public": true,
+      "publish": true,
+      "update_description": true,
+      "cover": true
+    },
+    "scene_global": {
+      "name": "Music Radar: Global",
+      "max_tracks": 20,
+      "schedule": {
+        "tz": "UTC",
+        "days": [
+          "fri"
+        ],
+        "hour": 17
+      },
+      "type": "scene",
+      "lookback_days": 7,
+      "max_release_age_days": 90,
+      "tags": [
+        "afrobeat",
+        "afrobeats",
+        "amapiano",
+        "latin",
+        "reggaeton",
+        "cumbia",
+        "highlife",
+        "bossa nova",
+        "k-pop",
+        "world"
+      ],
+      "stations": [
+        "fip",
+        "nts:afro",
+        "nts:latin",
+        "somafm:suburbsofgoa"
+      ],
+      "public": true,
+      "publish": true,
+      "update_description": true,
+      "cover": true
+    },
+    "network": {
+      "type": "network",
+      "name": "Music Radar: Radar of Radars",
+      "mode": "replace",
+      "max_tracks": 30,
+      "include_own": true,
+      "min_radars": 1,
+      "public": true,
+      "publish": true,
+      "update_description": true,
+      "cover": true,
+      "schedule": {
+        "tz": "UTC",
+        "days": [
+          "sun"
+        ],
+        "hour": 18
+      },
+      "lookback_days": 7
     }
   }
 }

@@ -47,15 +47,24 @@ Save, preview, done. Every slider starts at 50, which means "the defaults", and 
 | `radio` | Tracks that KEXP, BBC 6 Music and KCRW played this week, new releases first; more stations count for more. | Wednesday 15:00 UTC |
 | `fresh` | New releases from ListenBrainz (MusicBrainz data) with your tags, press coverage counting extra. Long-tail by nature. | Saturday 15:00 UTC |
 
+### Scene radars and the radar of radars
+
+A **scene** radar blends three signals for one scene: press in its lanes, what its radio stations play, and new releases with its tags. A track that shows up in more than one signal gets all their scores added, so agreement rises to the top. Each reason line shows where a track came from, for example "1 outlet: DJ Mag; played 2x on NTS".
+
+The **network** radar ("radar of radars") reads the `radars.json` that every public radar site publishes, finds them all through the `music-radar-spotify` GitHub topic, and picks the tracks the most radars agree on. It needs no server: the more people publish radars, the better it gets. `min_radars` sets how many radars must agree, and `include_own` decides whether your own radars count.
+
+The example setup runs eight public scene playlists (Indie, Electronic, Hip-Hop, Jazz, Experimental, Folk & Americana, Heavy, Global) on different days, plus the radar of radars on Sundays.
+
 ### Scene paths
 
 Start a radar for a scene in one line. Each path bundles outlets, radio stations and genre tags:
 
 ```bash
 music-radar paths                                   # list them
+music-radar new electronic --path electronic         # scene: press + radio + new releases
 music-radar new techno --path electronic --kind radio
 music-radar new jazz_new --path jazz --kind fresh
-music-radar new indie --path indie                  # press coverage, radio as a bonus
+music-radar new indie --path indie --kind press     # press coverage, radio as a bonus
 ```
 
 | Path | Outlets | Stations |
