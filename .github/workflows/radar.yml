@@ -58,8 +58,13 @@ jobs:
         id: due
         env:
           RADAR: ${{ inputs.radar }}
+          HAS_SPOTIFY: ${{ secrets.SPOTIFY_REFRESH_TOKEN != '' }}
         run: |
-          if [ -n "$RADAR" ]; then
+          if [ "$HAS_SPOTIFY" != "true" ]; then
+            # Fresh copy without secrets yet: stay quiet instead of failing (and emailing) every hour.
+            echo "::notice::Spotify secrets not set yet; run 'music-radar setup --github'. Skipping."
+            echo "radars=" >> "$GITHUB_OUTPUT"
+          elif [ -n "$RADAR" ]; then
             echo "radars=$RADAR" >> "$GITHUB_OUTPUT"
           else
             # Standard library only: no dependency install on the hourly ticks that have nothing to do.
