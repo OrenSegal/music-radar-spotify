@@ -105,6 +105,9 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("profile", help="Print the merged Radar Profile (save it as a preset)")
     sub.add_parser("insights", help="Show learned source weights, bans and recent rejections")
 
+    p_cov = sub.add_parser("covers", help="Redraw the covers of playlists the radar owns")
+    p_cov.add_argument("radars", nargs="*")
+    p_cov.add_argument("--queue", action="store_true", help="Do it on the next scheduled run (after any Spotify cooldown)")
     p_pick = sub.add_parser("pick", help="Preview each radar that has no playlist yet and choose which ones to create")
     p_pick.add_argument("--show", type=int, default=8, help="Tracks to show per preview")
     p_appr = sub.add_parser("approve", help="Let radars create their Spotify playlists")
@@ -262,6 +265,16 @@ def main(argv: list[str] | None = None) -> int:
                 if isinstance(exc, SpotifyRateLimited):
                     store.set_cooldown(exc.retry_after or 600)
                     break  # the rest would hit the same limit; their slots stay due for the next tick
+        pending = store.cached_tags("covers:pending", 30)
+        if pending and not failed and not args.dry_run and not store.cooldown_until():
+            from .pipeline import refresh_covers
+
+            try:
+                done = refresh_covers(settings, profile, None if "*" in pending else pending)
+                print(f"Covers redrawn: {done}", file=sys.stderr)
+                store.cache_tags("covers:pending", [])
+            except Exception as exc:  # e.g. rate limited again: stays queued
+                logging.warning("Cover refresh failed, will retry: %s", exc)
         from .pipeline import poll_radio, radio_poll_due
 
         if radio_poll_due(profile, store.last_runs()) and not args.dry_run:
@@ -339,6 +352,17 @@ def main(argv: list[str] | None = None) -> int:
                 "bans": store.list_bans(),
             }
         )
+        return 0
+
+    if args.command == "covers":
+        from .pipeline import refresh_covers
+
+        if args.queue or store.cooldown_until():
+            store.cache_tags("covers:pending", args.radars or ["*"])
+            print("Queued: covers are redrawn on the next scheduled run" + (" after the Spotify cooldown" if store.cooldown_until() else "")
+                  + ". Commit data/ if your state lives in the repo.")
+            return 0
+        _print(refresh_covers(settings, profile, args.radars or None))
         return 0
 
     if args.command in ("pick", "approve"):

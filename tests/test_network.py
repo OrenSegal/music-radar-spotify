@@ -130,6 +130,17 @@ def test_cover_with_and_without_art():
         assert Image.open(BytesIO(j)).size == (640, 640)
 
 
+def test_refresh_covers_only_owned_playlists(env, monkeypatch):  # noqa: F811
+    from music_radar import pipeline
+
+    settings, prof, fake = env
+    store = StateStore(settings.db_path)
+    store.set_playlist_id("weekly", "pl1")
+    calls = []
+    monkeypatch.setattr(pipeline, "refresh_cover", lambda sp, pr, r, pid: calls.append(pid) or True)
+    assert pipeline.refresh_covers(settings, prof) == {"weekly": True} and calls == ["pl1"]
+
+
 def test_scene_radar_from_path(ctl):  # noqa: F811
     ctl.create_radar("electronic", path="electronic")
     r = ctl.profile["radars"]["electronic"]

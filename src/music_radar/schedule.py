@@ -89,6 +89,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     store = StateStore(Path(args.db))
     last_runs = store.last_runs()
     due = effective_due(profile, store)
+    if store.cached_tags("covers:pending", 30) and not store.cooldown_until():
+        due.append("__covers__")  # run-due redraws queued covers
     occ = last_occurrence((profile.get("digest") or {}).get("schedule") or {}, datetime.now(timezone.utc))
     if occ and (last_runs.get("__digest__") is None or last_runs["__digest__"] < occ):
         due.append("__digest__")  # run-due sends it

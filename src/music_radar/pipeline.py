@@ -1074,18 +1074,44 @@ def run_radar(
             logger.warning("Couldn't update playlist description: %s", exc)
     store.record_run(name, len(plan["add"]), len(plan["remove"]), len(gone))
     # Cover: always on a playlist the radar just made; on others only with "cover": true, so we never replace yours.
-    if plan["write"] and (created or radar.get("cover")) and "ugc-image-upload" in getattr(spotify, "granted_scopes", set()):
-        try:
-            from .site import album_art, cover_jpeg
-
-            host = (profile.get("site", {}).get("url") or "").split("//")[-1].strip("/")
-            art = album_art(spotify.get_playlist_tracks(playlist_id)) if radar.get("cover_art", True) else []
-            jpeg = cover_jpeg(radar["name"], host or f"Updated {datetime.now(timezone.utc):%b %d}", art)
-            if jpeg:
-                spotify.upload_cover(playlist_id, jpeg)
-        except Exception as exc:  # cosmetic; never fail or rerun a radar over it
-            logger.warning("Couldn't set playlist cover: %s", exc)
+    if plan["write"] and (created or radar.get("cover")):
+        refresh_cover(spotify, profile, radar, playlist_id)
     return result
+
+
+def refresh_cover(spotify, profile: dict, radar: dict, playlist_id: str) -> bool:
+    """Upload a cover made from the playlist's current album art. Cosmetic: never raises."""
+    if "ugc-image-upload" not in getattr(spotify, "granted_scopes", set()):
+        return False
+    try:
+        from .site import album_art, cover_jpeg
+
+        host = (profile.get("site", {}).get("url") or "").split("//")[-1].strip("/")
+        art = album_art(spotify.get_playlist_tracks(playlist_id)) if radar.get("cover_art", True) else []
+        jpeg = cover_jpeg(radar["name"], host or f"Updated {datetime.now(timezone.utc):%b %d}", art)
+        if jpeg:
+            spotify.upload_cover(playlist_id, jpeg)
+            return True
+    except Exception as exc:  # cosmetic; never fail or rerun a radar over it
+        from .spotify import SpotifyRateLimited
+
+        if isinstance(exc, SpotifyRateLimited):
+            raise
+        logger.warning("Couldn't set playlist cover: %s", exc)
+    return False
+
+
+def refresh_covers(settings, profile: dict, names: list[str] | None = None) -> dict:
+    """Redraw covers on existing playlists the radar owns (made by it, or "cover": true). Returns {radar: done}."""
+    store = StateStore(settings.db_path)
+    spotify = _build_spotify_client(settings)
+    out = {}
+    for name in names or list(profile.get("radars", {})):
+        radar = radar_settings(profile, name)
+        pid = resolve_playlist_id(radar, name, store)
+        if pid and (radar.get("cover") or store.get_playlist_id(name) == pid) and spotify is not None:
+            out[name] = refresh_cover(spotify, profile, radar, pid)
+    return out
 
 
 def summary_markdown(result: dict) -> str:
