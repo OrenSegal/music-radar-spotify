@@ -49,12 +49,16 @@ class StateStore:
         self._init_db()
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path)
+        conn = sqlite3.connect(self.db_path, timeout=30)  # waits for a lock instead of failing at once
         conn.row_factory = sqlite3.Row
         return conn
 
     def _init_db(self) -> None:
         with self._connect() as conn:
+            # WAL lets readers (doctor, ui, backups) work during a run. Opt-in (the server sets it): it rewrites the
+            # file header, which would dirty the copy git tracks for the Actions fallback.
+            if os.getenv("SQLITE_WAL") == "1":
+                conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS articles (

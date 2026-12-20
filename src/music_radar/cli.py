@@ -6,8 +6,9 @@ import argparse
 import csv
 import json
 import logging
+import os
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from .config import load_settings
 from .digest import build_digest, digest_markdown
@@ -20,6 +21,7 @@ from .spotify import build_auth_url, exchange_code_for_tokens
 from .storage import StateStore
 
 LEGACY_COMMANDS = ("daily", "weekly", "anticipated")
+HEARTBEAT = "__run_due__"  # radar_runs row written when a whole run-due finishes cleanly
 
 
 def _print(obj) -> None:
@@ -142,6 +144,10 @@ def main(argv: list[str] | None = None) -> int:
     p_ui = sub.add_parser("ui", help="Open the three-slider settings page (local only)")
     p_ui.add_argument("--port", type=int, default=8765)
     p_ui.add_argument("--no-browser", action="store_true")
+    sub.add_parser("health", help="Last run per radar; exits 1 if run-due hasn't finished in 3 hours")
+    p_note = sub.add_parser("notify", help="Send a message through NTFY_TOPIC / NOTIFY_WEBHOOK_URL (used by the server alert)")
+    p_note.add_argument("title")
+    p_note.add_argument("body", nargs="?", default="")
     p_site = sub.add_parser("site", help="Build the public site for radars with publish: true")
     p_site.add_argument("--out", default="_site")
     sub.add_parser("auth-url", help="Print the Spotify OAuth authorization URL")
@@ -154,6 +160,9 @@ def main(argv: list[str] | None = None) -> int:
         format="%(levelname)s %(name)s: %(message)s",
     )
     settings = load_settings()
+
+    if args.command == "notify":  # before the profile and DB load, so it works when those are what broke
+        return 0 if notify(args.title, args.body or args.title) else 1
 
     if args.command in ("new", "paths"):
         from .control import Radar
@@ -243,8 +252,16 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "run-due":
+        import fcntl
+
         from .schedule import effective_due
 
+        lock = open(settings.db_path.with_suffix(".lock"), "w")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)  # released when the process exits
+        except BlockingIOError:
+            print("Another run-due is still running; skipping this tick.", file=sys.stderr)
+            return 0
         due = effective_due(profile, store)
         print(f"Due: {', '.join(due) or 'nothing'}", file=sys.stderr)
         failed = False
@@ -290,7 +307,26 @@ def main(argv: list[str] | None = None) -> int:
             notify(f"Radar digest, last {dig.get('days', 7)} days", text)
             store.record_run("__digest__", 0, 0, 0)  # also with no channel set up, or it would be due every hour
             _append_summary_text(args.summary, text)
+        if not failed and not args.dry_run:
+            store.record_run(HEARTBEAT, 0, 0, 0)
+            url = os.getenv("HEALTHCHECK_URL", "").strip()
+            if url:
+                try:
+                    import requests
+
+                    requests.get(url, timeout=2)
+                except Exception:  # a monitoring hiccup must not fail the run
+                    pass
         return 1 if failed else 0
+
+    if args.command == "health":
+        last = store.last_runs()
+        for name in profile["radars"]:
+            print(f"{name:24} {last[name]:%Y-%m-%d %H:%M} UTC" if name in last else f"{name:24} never")
+        tick = last.get(HEARTBEAT)
+        stale = tick is None or datetime.now(timezone.utc) - tick > timedelta(hours=3)
+        print(f"run-due last finished: {f'{tick:%Y-%m-%d %H:%M} UTC' if tick else 'never'}" + (" (STALE)" if stale else ""))
+        return 1 if stale else 0
 
     if args.command == "triage":
         if args.radar not in profile["radars"]:
