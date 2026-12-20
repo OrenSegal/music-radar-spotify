@@ -164,3 +164,90 @@ def test_liked_then_removed_is_not_a_rejection(tmp_path):
     assert store.user_rejected_artists(30) == set()
     assert store.rejected_track_ids(30) == set()
     assert store.source_feedback(30) == {"src": (5, 0, 1)}
+
+
+def test_source_diversity_cap_is_soft(profile):  # noqa: F811
+    radar = radar_settings(profile, "weekly") | {"max_tracks": 4, "max_source_share": 0.25, "max_per_artist": 5}
+    picks = [Pick(_match(f"p{i}", f"P{i}", f"ap{i}"), 10.0 - i, ["pitchfork_albums"]) for i in range(4)]
+    picks.append(Pick(_match("q", "Q", "aq"), 1.0, ["the_quietus"]))
+    selected, _ = select_picks(picks, radar, profile)
+    ids = [p.match.track_id for p in selected]
+    assert "q" in ids and len(ids) == 4  # the lone Quietus pick beats Pitchfork's 2nd-4th, the drop still fills
+
+
+def test_feeds_of_one_outlet_share_its_cap(profile):  # noqa: F811
+    radar = radar_settings(profile, "weekly") | {"max_tracks": 4, "max_source_share": 0.5, "max_per_artist": 5}
+    picks = [Pick(_match(f"p{i}", f"P{i}", f"ap{i}"), 10.0 - i, [f"pf_{i}"]) for i in range(3)]
+    picks += [Pick(_match("s", "S", "as"), 2.0, ["sg"]), Pick(_match("k", "K", "ak"), 1.0, ["kexp"])]
+    outlets = {f"pf_{i}": "Pitchfork" for i in range(3)}
+    selected, _ = select_picks(picks, radar, profile, source_outlets=outlets)
+    assert [p.match.track_id for p in selected] == ["p0", "p1", "s", "k"]
+
+
+def test_group_share_limits_one_genre(profile):  # noqa: F811
+    radar = radar_settings(profile, "weekly") | {"max_tracks": 2, "max_group_share": 0.5}
+    picks = [Pick(_match("i1", "I1", "a1"), 9.0, ["s1"]), Pick(_match("i2", "I2", "a2"), 8.0, ["s2"]),
+             Pick(_match("j", "J", "a3"), 1.0, ["jazz_src"])]
+    selected, _ = select_picks(picks, radar, profile, source_groups={"s1": "indie", "s2": "indie", "jazz_src": "jazz"})
+    assert [p.match.track_id for p in selected] == ["i1", "j"]
+
+
+def test_freshness_prefers_new(profile):  # noqa: F811
+    radar = radar_settings(profile, "weekly") | {"freshness": {"prefer": "new", "weight": 3.0}}
+    picks = [Pick(_match("old", "Old", "ao", days_old=50), 5.0), Pick(_match("new", "New", "an", days_old=1), 4.0)]
+    selected, _ = select_picks(picks, radar, profile)
+    assert selected[0].match.track_id == "new"
+
+
+def test_deep_cut_enters_only_through_its_slot(profile):  # noqa: F811
+    radar = radar_settings(profile, "weekly") | {"max_tracks": 2, "slots": {"deep_cuts": 0.5}}
+    deep = Pick(_match("dc", "Deep", "ad", days_old=4000), 1.0, bucket="deep_cut", ignore_age=True)
+    picks = [Pick(_match("a", "A", "aa"), 9.0), Pick(_match("b", "B", "ab"), 8.0), deep]
+    assert {p.match.track_id for p in select_picks(picks, radar, profile)[0]} == {"a", "dc"}
+    radar["slots"] = {}
+    assert {p.match.track_id for p in select_picks(picks, radar, profile)[0]} == {"a", "b"}
+
+
+def test_artist_match_guard():
+    from music_radar.pipeline import _artist_matches
+
+    assert _artist_matches("Drake", ["Drake", "21 Savage"])
+    assert _artist_matches("The National", ["National"])  # "national" is contained in "the national"
+    assert not _artist_matches("Tour news", ["Swervedriver"])
+    assert not _artist_matches("", ["X"])
+
+
+def test_removal_means_done_is_not_rejection(env):  # noqa: F811
+    settings, prof, fake = env
+    prof["radars"]["weekly"]["removal_means"] = "done"
+    run_radar(settings, prof, "weekly", refresh_feeds=False)
+    fake.playlist = [("alpha", "u:alpha"), ("gamma", "u:gamma")]
+    run_radar(settings, prof, "weekly", refresh_feeds=False)
+    assert StateStore(settings.db_path).user_rejected_artists(30) == set()
+
+
+def test_best_of_radar_collects_likes(env):  # noqa: F811
+    settings, prof, fake = env
+    run_radar(settings, prof, "weekly", refresh_feeds=False)
+    fake.liked = {"u:beta"}
+    run_radar(settings, prof, "weekly", refresh_feeds=False)  # syncs the like
+    prof["radars"]["best"] = {"type": "best_of", "name": "Best of Radar", "mode": "replace", "lookback_days": 90}
+    fake.playlist = []
+    result = run_radar(settings, prof, "best", refresh_feeds=False)
+    assert [s["artist"] for s in result["selected"]] == ["Beta"] and "you liked it in weekly" in result["selected"][0]["why"]
+
+
+def test_concurrent_edit_skips_write(env):  # noqa: F811
+    settings, prof, fake = env
+    real_items = fake.get_playlist_items
+
+    def edit_during_read(pid):
+        items = real_items(pid)
+        fake.playlist = fake.playlist + [("sneaky", "u:sneaky")]  # user edits after we read
+        return items
+
+    fake.get_playlist_items = edit_during_read
+    result = run_radar(settings, prof, "weekly", refresh_feeds=False)
+    assert result["mode"] == "skipped_concurrent_edit"
+    assert ("sneaky", "u:sneaky") in fake.playlist
+    assert StateStore(settings.db_path).last_runs() == {}  # not recorded, so the scheduler retries

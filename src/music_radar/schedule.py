@@ -59,11 +59,16 @@ def main(argv: Optional[list[str]] = None) -> int:
     root = Path(__file__).resolve().parents[2]
     p = argparse.ArgumentParser(description="Print radars that are due now, space-separated.")
     p.add_argument("--profile", default=os.getenv("PROFILE_DEFAULTS_PATH", str(root / "config" / "profile.json")))
-    p.add_argument("--override", default=os.getenv("RADAR_PROFILE_PATH", ""))
+    p.add_argument("--override", default=os.getenv("RADAR_PROFILE_PATH", "") or str(root / "config" / "my-profile.json"))
     p.add_argument("--db", default=os.getenv("STATE_DB_PATH", str(root / "data" / "music_radar.db")))
     args = p.parse_args(argv)
     profile = load_profile(Path(args.profile), Path(args.override) if args.override else None)
-    print(" ".join(due_radars(profile, StateStore(Path(args.db)).last_runs())))
+    last_runs = StateStore(Path(args.db)).last_runs()
+    due = due_radars(profile, last_runs)
+    occ = last_occurrence((profile.get("digest") or {}).get("schedule") or {}, datetime.now(timezone.utc))
+    if occ and (last_runs.get("__digest__") is None or last_runs["__digest__"] < occ):
+        due.append("__digest__")  # run-due sends it
+    print(" ".join(due))
     return 0
 
 

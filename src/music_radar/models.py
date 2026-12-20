@@ -18,6 +18,7 @@ class FeedSource:
     default_category: str = ""
     weight: float = 1.0
     max_items: int = 50
+    group: str = "indie"  # genre lane, for source_groups filters and diversity caps
 
 
 @dataclass
@@ -56,6 +57,7 @@ class SpotifyMatch:
     popularity: int = 0  # Spotify removed this field for Personal-tier apps (Feb 2026); 0 there
     external_url: str = ""
     explicit: bool = False
+    artist_ids: list[str] = field(default_factory=list)
 
 
 @dataclass

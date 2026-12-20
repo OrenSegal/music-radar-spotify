@@ -7,7 +7,8 @@
       "kind": "rss",
       "default_category": "album review",
       "weight": 1.2,
-      "max_items": 40
+      "max_items": 40,
+      "group": "indie"
     },
     {
       "id": "pitchfork_tracks",
@@ -16,7 +17,8 @@
       "kind": "rss",
       "default_category": "track review",
       "weight": 1.1,
-      "max_items": 40
+      "max_items": 40,
+      "group": "indie"
     },
     {
       "id": "pitchfork_bna",
@@ -25,7 +27,8 @@
       "kind": "rss",
       "default_category": "Best New Album",
       "weight": 1.4,
-      "max_items": 20
+      "max_items": 20,
+      "group": "indie"
     },
     {
       "id": "pitchfork_bnt",
@@ -34,7 +37,8 @@
       "kind": "rss",
       "default_category": "Best New Track",
       "weight": 1.3,
-      "max_items": 20
+      "max_items": 20,
+      "group": "indie"
     },
     {
       "id": "stereogum",
@@ -43,7 +47,8 @@
       "kind": "rss",
       "default_category": "music",
       "weight": 1.1,
-      "max_items": 60
+      "max_items": 60,
+      "group": "indie"
     },
     {
       "id": "stereogum_aotw",
@@ -52,7 +57,8 @@
       "kind": "rss",
       "default_category": "Album of the Week",
       "weight": 1.3,
-      "max_items": 15
+      "max_items": 15,
+      "group": "indie"
     },
     {
       "id": "consequence_music",
@@ -60,8 +66,9 @@
       "url": "https://consequence.net/category/music/feed/",
       "kind": "rss",
       "default_category": "music",
-      "weight": 1.0,
-      "max_items": 50
+      "weight": 1,
+      "max_items": 50,
+      "group": "rock"
     },
     {
       "id": "consequence_reviews",
@@ -70,7 +77,8 @@
       "kind": "rss",
       "default_category": "album review",
       "weight": 1.1,
-      "max_items": 25
+      "max_items": 25,
+      "group": "rock"
     },
     {
       "id": "npr_allsongs",
@@ -79,7 +87,8 @@
       "kind": "rss",
       "default_category": "New Music Friday",
       "weight": 1.2,
-      "max_items": 20
+      "max_items": 20,
+      "group": "indie"
     },
     {
       "id": "gorilla_vs_bear",
@@ -88,7 +97,8 @@
       "kind": "rss",
       "default_category": "music",
       "weight": 1.1,
-      "max_items": 40
+      "max_items": 40,
+      "group": "indie"
     },
     {
       "id": "bandcamp_daily",
@@ -97,7 +107,8 @@
       "kind": "html_bandcamp",
       "default_category": "Album of the Day",
       "weight": 1.2,
-      "max_items": 25
+      "max_items": 25,
+      "group": "indie"
     },
     {
       "id": "paste_music",
@@ -105,8 +116,9 @@
       "url": "https://www.pastemagazine.com/music/feed",
       "kind": "rss",
       "default_category": "music",
-      "weight": 1.0,
-      "max_items": 50
+      "weight": 1,
+      "max_items": 50,
+      "group": "indie"
     },
     {
       "id": "line_of_best_fit",
@@ -114,8 +126,9 @@
       "url": "https://www.thelineofbestfit.com/feed",
       "kind": "rss",
       "default_category": "music",
-      "weight": 1.0,
-      "max_items": 50
+      "weight": 1,
+      "max_items": 50,
+      "group": "indie"
     },
     {
       "id": "kexp_read",
@@ -124,7 +137,198 @@
       "kind": "html_kexp",
       "default_category": "music",
       "weight": 1.1,
-      "max_items": 25
+      "max_items": 25,
+      "group": "indie"
+    },
+    {
+      "id": "pitchfork_news",
+      "name": "Pitchfork",
+      "url": "https://pitchfork.com/feed/feed-news/rss",
+      "kind": "rss",
+      "default_category": "music",
+      "weight": 0.8,
+      "max_items": 50,
+      "group": "indie"
+    },
+    {
+      "id": "bandcamp_daily_feed",
+      "name": "Bandcamp Daily",
+      "url": "https://daily.bandcamp.com/feed",
+      "kind": "rss",
+      "default_category": "music",
+      "weight": 1.1,
+      "max_items": 50,
+      "group": "indie"
+    },
+    {
+      "id": "the_quietus",
+      "name": "The Quietus",
+      "url": "https://thequietus.com/feed/",
+      "kind": "rss",
+      "default_category": "music",
+      "weight": 1.1,
+      "max_items": 50,
+      "group": "experimental"
+    },
+    {
+      "id": "diy",
+      "name": "DIY",
+      "url": "https://diymag.com/feed",
+      "kind": "rss",
+      "default_category": "music",
+      "weight": 1,
+      "max_items": 50,
+      "group": "indie"
+    },
+    {
+      "id": "clash",
+      "name": "Clash",
+      "url": "https://www.clashmusic.com/feed/",
+      "kind": "rss",
+      "default_category": "music",
+      "weight": 0.9,
+      "max_items": 50,
+      "group": "indie"
+    },
+    {
+      "id": "brooklynvegan",
+      "name": "BrooklynVegan",
+      "url": "https://www.brooklynvegan.com/feed/",
+      "kind": "rss",
+      "default_category": "music",
+      "weight": 0.9,
+      "max_items": 50,
+      "group": "indie"
+    },
+    {
+      "id": "popmatters",
+      "name": "PopMatters",
+      "url": "https://www.popmatters.com/feed",
+      "kind": "rss",
+      "default_category": "music",
+      "weight": 0.9,
+      "max_items": 50,
+      "group": "indie"
+    },
+    {
+      "id": "nme",
+      "name": "NME",
+      "url": "https://www.nme.com/feed",
+      "kind": "rss",
+      "default_category": "music",
+      "weight": 0.8,
+      "max_items": 50,
+      "group": "rock"
+    },
+    {
+      "id": "spin",
+      "name": "SPIN",
+      "url": "https://www.spin.com/feed/",
+      "kind": "rss",
+      "default_category": "music",
+      "weight": 0.8,
+      "max_items": 50,
+      "group": "rock"
+    },
+    {
+      "id": "aquarium_drunkard",
+      "name": "Aquarium Drunkard",
+      "url": "https://aquariumdrunkard.com/feed/",
+      "kind": "rss",
+      "default_category": "music",
+      "weight": 1.1,
+      "max_items": 50,
+      "group": "folk"
+    },
+    {
+      "id": "no_depression",
+      "name": "No Depression",
+      "url": "https://www.nodepression.com/feed/",
+      "kind": "rss",
+      "default_category": "music",
+      "weight": 1,
+      "max_items": 50,
+      "group": "americana"
+    },
+    {
+      "id": "saving_country_music",
+      "name": "Saving Country Music",
+      "url": "https://savingcountrymusic.com/feed/",
+      "kind": "rss",
+      "default_category": "music",
+      "weight": 1,
+      "max_items": 50,
+      "group": "country"
+    },
+    {
+      "id": "decibel",
+      "name": "Decibel",
+      "url": "https://www.decibelmagazine.com/feed/",
+      "kind": "rss",
+      "default_category": "music",
+      "weight": 1,
+      "max_items": 50,
+      "group": "metal"
+    },
+    {
+      "id": "hiphopdx",
+      "name": "HipHopDX",
+      "url": "https://hiphopdx.com/rss/news.xml",
+      "kind": "rss",
+      "default_category": "music",
+      "weight": 0.9,
+      "max_items": 50,
+      "group": "hiphop"
+    },
+    {
+      "id": "uproxx_music",
+      "name": "Uproxx Music",
+      "url": "https://uproxx.com/music/feed/",
+      "kind": "rss",
+      "default_category": "music",
+      "weight": 0.8,
+      "max_items": 50,
+      "group": "pop"
+    },
+    {
+      "id": "inverted_audio",
+      "name": "Inverted Audio",
+      "url": "https://inverted-audio.com/feed/",
+      "kind": "rss",
+      "default_category": "music",
+      "weight": 1,
+      "max_items": 50,
+      "group": "electronic"
+    },
+    {
+      "id": "djmag",
+      "name": "DJ Mag",
+      "url": "https://djmag.com/rss.xml",
+      "kind": "rss",
+      "default_category": "music",
+      "weight": 0.9,
+      "max_items": 50,
+      "group": "electronic"
+    },
+    {
+      "id": "mixmag",
+      "name": "Mixmag",
+      "url": "https://mixmag.net/rss.xml",
+      "kind": "rss",
+      "default_category": "music",
+      "weight": 0.8,
+      "max_items": 50,
+      "group": "electronic"
+    },
+    {
+      "id": "london_jazz_news",
+      "name": "London Jazz News",
+      "url": "https://londonjazznews.com/feed",
+      "kind": "rss",
+      "default_category": "music",
+      "weight": 1,
+      "max_items": 50,
+      "group": "jazz"
     }
   ]
 }

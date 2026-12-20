@@ -47,7 +47,8 @@ def load_settings(env_file: Optional[Path] = None) -> AppSettings:
         feeds_path=Path(os.getenv("FEEDS_CONFIG_PATH", str(ROOT_DIR / "config" / "feeds.json"))),
         filters_path=Path(os.getenv("FILTERS_CONFIG_PATH", str(ROOT_DIR / "config" / "filters.json"))),
         profile_path=Path(os.getenv("PROFILE_DEFAULTS_PATH", str(ROOT_DIR / "config" / "profile.json"))),
-        profile_override_path=Path(override) if override else None,
+        # No RADAR_PROFILE_PATH: use config/my-profile.json when it exists (where the dials and assistant save).
+        profile_override_path=Path(override) if override else ROOT_DIR / "config" / "my-profile.json",
     )
 
 
@@ -66,6 +67,7 @@ def load_feeds(path: Path) -> list[FeedSource]:
                 default_category=item.get("default_category", ""),
                 weight=float(item.get("weight", 1.0)),
                 max_items=int(item.get("max_items", 50)),
+                group=item.get("group", "indie"),
             )
         )
     return sources

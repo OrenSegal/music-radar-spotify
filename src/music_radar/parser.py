@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import re
 from typing import Optional
 
@@ -19,8 +20,9 @@ _PREFIX_STRIP_RE = re.compile(
     r"new\s+music\s+friday|listen\s+to|watch|stream|"
     r"premature\s+evaluation|bandcamp\s+daily|"
     r"best\s+new\s+(?:track|album)|"
-    r"breaking\s+music"
-    r")\s*[:\-–—]\s*",
+    r"breaking\s+music|"
+    r"(?:album|track|song|video|ep|exclusive)\s+premiere|premiere|exclusive|first\s+listen|video|hear"
+    r")\s*[:\-–—|]\s*",
     re.IGNORECASE,
 )
 
@@ -62,15 +64,26 @@ _EP_HINT_RE = re.compile(r"\b(?:ep|mini-album|mini album)\b", re.IGNORECASE)
 _ALBUM_HINT_RE = re.compile(r"\b(?:album|lp|album review|album of the week|album of the day)\b", re.IGNORECASE)
 
 
+# Headline verbs and lead-ins that end up glued to the artist ("Drake Reveals", "Watch FLO Bring")
+_ARTIST_LEAD_RE = re.compile(r"^(?:watch|listen\s+to|hear|stream|premiere:?)\s+", re.IGNORECASE)
+_ARTIST_TRAIL_RE = re.compile(
+    r"\s+(?:reveals?|hides?|teases?|confirms?|announces?|shares?|covers?|brings?|returns?|drops?|unveils?|"
+    r"releases?|premieres?|debuts?|is\s+back\s+with|are\s+back\s+with|links?\s+up\s+(?:with\s+)?)$",
+    re.IGNORECASE,
+)
+
+
 def clean_artist(raw: str) -> str:
-    artist = re.sub(r"\s+", " ", raw).strip(" -–—:•|,")
+    artist = re.sub(r"\s+", " ", html.unescape(raw)).strip(" -–—:•|,\"“”")
+    artist = _ARTIST_LEAD_RE.sub("", artist)
+    artist = _ARTIST_TRAIL_RE.sub("", artist).strip(" -–—:•|,")
     # Strip trailing possessive if present ("Mitski's" -> "Mitski")
     artist = re.sub(r"[’']s$", "", artist)
     return artist
 
 
 def clean_title(raw: str) -> str:
-    title = re.sub(r"\s+", " ", raw).strip(" -–—:•|,")
+    title = re.sub(r"\s+", " ", html.unescape(raw)).strip(" -–—:•|,")
     # Remove trailing "Review" or "(Review)" or "| Site Name"
     title = re.sub(r"\s*\|\s*[^|]+$", "", title)
     title = re.sub(r"\s*\(?(?:album|track|song)?\s*review\)?\s*$", "", title, flags=re.IGNORECASE)

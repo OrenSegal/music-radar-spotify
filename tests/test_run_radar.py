@@ -26,6 +26,9 @@ class FakeSpotify:
         return SpotifyMatch(tid, f"u:{tid}", title, [artist], f"al-{tid}", title, "album",
                             date.today().isoformat(), "day")
 
+    def get_snapshot_id(self, playlist_id):
+        return ",".join(i for i, _ in self.playlist)  # changes whenever the playlist does
+
     def library_contains(self, uris):
         return {u for u in uris if u in self.liked}
 

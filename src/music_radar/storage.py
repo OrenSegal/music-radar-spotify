@@ -283,7 +283,7 @@ class StateStore:
                 [(now, by, radar, tid) for tid in track_ids],
             )
 
-    def reconcile(self, radar: str, current_ids: set[str], mass_removal_ratio: float = 0.8) -> set[str]:
+    def reconcile(self, radar: str, current_ids: set[str], mass_removal_ratio: float = 0.8, by: str = "user") -> set[str]:
         """Tracks we added that are gone from the playlist were removed by the user.
 
         If nearly everything is gone the playlist was cleared or swapped, which says nothing about
@@ -292,8 +292,8 @@ class StateStore:
         active = self.active_track_ids(radar)
         gone = active - current_ids
         mass = len(active) >= 5 and len(gone) / len(active) >= mass_removal_ratio
-        self.mark_removed(radar, gone, by="reset" if mass else "user")
-        return set() if mass else gone
+        self.mark_removed(radar, gone, by="reset" if mass else by)
+        return set() if mass or by != "user" else gone
 
     def rejected_track_ids(self, days: int) -> set[str]:
         cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
@@ -361,6 +361,14 @@ class StateStore:
             return
         with self._connect() as conn:
             conn.executemany("UPDATE radar_tracks SET loved = 1 WHERE track_id = ?", [(t,) for t in track_ids])
+
+    def loved_rows(self, days: int, radars: Optional[list[str]] = None) -> list[dict]:
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+        with self._connect() as conn:
+            rows = [dict(r) for r in conn.execute(
+                "SELECT * FROM radar_tracks WHERE loved = 1 AND added_at >= ? AND track_uri != ''", (cutoff,)
+            ).fetchall()]
+        return [r for r in rows if not radars or r["radar"] in radars]
 
     def loved_artists(self, days: int) -> set[str]:
         cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()

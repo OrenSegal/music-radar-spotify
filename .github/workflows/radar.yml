@@ -22,6 +22,8 @@ concurrency:
 
 permissions:
   contents: write
+  pages: write
+  id-token: write
 
 env:
   # commit: state DB is committed to the repo (visible if the repo is public).
@@ -33,6 +35,8 @@ jobs:
   radar:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      site: ${{ steps.site.outcome }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -78,6 +82,8 @@ jobs:
           SPOTIFY_ANTICIPATED_PLAYLIST_ID: ${{ secrets.SPOTIFY_ANTICIPATED_PLAYLIST_ID }}
           RADAR_PLAYLIST_IDS: ${{ secrets.RADAR_PLAYLIST_IDS }}
           LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          NOTIFY_WEBHOOK_URL: ${{ secrets.NOTIFY_WEBHOOK_URL }}
           RADAR: ${{ inputs.radar }}
           DRY_RUN: ${{ inputs.dry_run }}
           RUN_SUMMARY: ${{ vars.RUN_SUMMARY }}
@@ -91,6 +97,22 @@ jobs:
           else
             PYTHONPATH=src python -m music_radar.cli run-due "${args[@]}"
           fi
+
+      - name: Build public site
+        id: site
+        if: steps.due.outputs.radars != '' && inputs.dry_run != true && vars.PUBLISH_SITE == 'true'
+        env:
+          SPOTIFY_DAILY_PLAYLIST_ID: ${{ secrets.SPOTIFY_DAILY_PLAYLIST_ID }}
+          SPOTIFY_WEEKLY_PLAYLIST_ID: ${{ secrets.SPOTIFY_WEEKLY_PLAYLIST_ID }}
+          SPOTIFY_ANTICIPATED_PLAYLIST_ID: ${{ secrets.SPOTIFY_ANTICIPATED_PLAYLIST_ID }}
+          RADAR_PLAYLIST_IDS: ${{ secrets.RADAR_PLAYLIST_IDS }}
+        run: PYTHONPATH=src python -m music_radar.cli site --out _site
+
+      - name: Upload site
+        if: steps.site.outcome == 'success'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
 
       # always(): a radar that failed halfway may still have updated the ledger.
       - name: Save state (commit)
@@ -115,3 +137,14 @@ jobs:
         with:
           path: data/music_radar.db
           key: radar-state-${{ github.run_id }}-${{ github.run_attempt }}
+
+  pages:
+    needs: radar
+    if: needs.radar.outputs.site == 'success'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4

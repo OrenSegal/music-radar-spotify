@@ -17,7 +17,7 @@ LEGACY_ENV = {
         "name": "ANTICIPATED_PLAYLIST_NAME",
     },
 }
-RADAR_TYPES = ("press", "albums", "playlists")
+RADAR_TYPES = ("press", "albums", "playlists", "seed", "best_of")
 
 
 def deep_merge(base: dict, override: dict) -> dict:
@@ -55,14 +55,24 @@ def validate_profile(profile: dict) -> None:
             raise ValueError(f"radar {name!r}: mode must be append, replace or rolling")
         if mode == "rolling" and not r.get("max_size"):
             raise ValueError(f"radar {name!r}: rolling mode needs max_size")
+        from .dials import validate_dials
+
+        validate_dials(name, r.get("dials") or {})
         merged = {**profile.get("radar_defaults", {}), **r}
         for key in ("max_tracks", "max_per_artist", "max_per_album", "candidate_pool", "max_release_age_days"):
             if not isinstance(merged.get(key), int) or merged[key] < 1:
                 raise ValueError(f"radar {name!r}: {key} must be a positive integer")
         validate_schedule(name, r.get("schedule"))
+        if r.get("removal_means", "reject") not in ("reject", "done"):
+            raise ValueError(f"radar {name!r}: removal_means must be 'reject' or 'done'")
         if r["type"] == "playlists":
             if not r.get("seed_playlists"):
                 raise ValueError(f"radar {name!r}: playlists radars need seed_playlists")
+        elif r["type"] == "seed":
+            if not r.get("seed_artists"):
+                raise ValueError(f"radar {name!r}: seed radars need seed_artists")
+        elif r["type"] == "best_of":
+            pass
         elif not (r.get("lookback_hours") or r.get("lookback_days")):
             raise ValueError(f"radar {name!r}: set lookback_hours or lookback_days")
 
@@ -88,6 +98,14 @@ def validate_schedule(name: str, sched: Optional[dict]) -> None:
 
 
 def radar_settings(profile: dict, name: str) -> dict:
+    """Defaults, then what the radar's dials imply, then the radar's explicit keys."""
+    from .dials import dial_overrides
+
     if name not in profile["radars"]:
         raise KeyError(f"unknown radar {name!r}; known: {', '.join(profile['radars'])}")
-    return {**profile.get("radar_defaults", {}), **profile["radars"][name]}
+    defaults = profile.get("radar_defaults", {})
+    radar = profile["radars"][name]
+    from_dials = dial_overrides(radar.get("dials") or {})
+    merged = {**defaults, **from_dials, **radar}
+    merged["slots"] = {**defaults.get("slots", {}), **from_dials.get("slots", {}), **radar.get("slots", {})}
+    return merged

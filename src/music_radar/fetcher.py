@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import html
 import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
@@ -31,7 +32,7 @@ _TAG_RE = re.compile(r"<[^>]+>")
 def _strip_html(raw: str) -> str:
     if not raw:
         return ""
-    text = _TAG_RE.sub(" ", raw)
+    text = html.unescape(_TAG_RE.sub(" ", raw))  # some feeds double-encode (&amp;amp;)
     return re.sub(r"\s+", " ", text).strip()
 
 

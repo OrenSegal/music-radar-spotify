@@ -5,3 +5,5 @@ __pycache__/
 .env
 data/*.db
 data/*.db-journal
+*.egg-info/
+_site/

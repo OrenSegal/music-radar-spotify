@@ -7,13 +7,15 @@ import csv
 import json
 import logging
 import sys
+from datetime import datetime, timezone
 
 from .config import load_settings
 from .digest import build_digest, digest_markdown
 from .doctor import run_doctor
 from .pipeline import Pick, learned_source_multipliers, run_radar, scan_and_store, summary_markdown
 from .profile import load_profile, radar_settings
-from .schedule import due_radars
+from .notify import notify
+from .schedule import due_radars, last_occurrence
 from .spotify import build_auth_url, exchange_code_for_tokens
 from .storage import StateStore
 
@@ -58,6 +60,12 @@ def _triage_decider(ban_days: int):
     return decide
 
 
+def _append_summary_text(path: str | None, text: str) -> None:
+    if path:
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(text + "\n")
+
+
 def _append_summary(path: str | None, result: dict) -> None:
     if path:
         with open(path, "a", encoding="utf-8") as fh:
@@ -90,6 +98,7 @@ def main(argv: list[str] | None = None) -> int:
     p_dig = sub.add_parser("digest", help="Taste report: what the radars added, what you kept, liked and removed")
     p_dig.add_argument("--days", type=int, default=30)
     p_dig.add_argument("--json", action="store_true")
+    p_dig.add_argument("--notify", action="store_true", help="Also send it to NTFY_TOPIC / NOTIFY_WEBHOOK_URL")
     p_doc = sub.add_parser("doctor", help="Check profile, feeds, Spotify auth and scopes, playlists, schedule")
     p_doc.add_argument("--offline", action="store_true", help="Skip network checks")
     sub.add_parser("radars", help="List radars in the merged profile")
@@ -108,6 +117,14 @@ def main(argv: list[str] | None = None) -> int:
     p_exp.add_argument("--format", choices=["json", "csv"], default="json")
     p_exp.add_argument("--radar", default=None)
 
+    p_setup = sub.add_parser("setup", help="Guided setup: Spotify login, .env, optional GitHub secrets")
+    p_setup.add_argument("--github", action="store_true", help="Also store the credentials as GitHub Actions secrets (gh)")
+    sub.add_parser("mcp", help="Run the MCP server (stdio) so assistants can steer your radars")
+    p_ui = sub.add_parser("ui", help="Open the three-slider settings page (local only)")
+    p_ui.add_argument("--port", type=int, default=8765)
+    p_ui.add_argument("--no-browser", action="store_true")
+    p_site = sub.add_parser("site", help="Build the public site for radars with publish: true")
+    p_site.add_argument("--out", default="_site")
     sub.add_parser("auth-url", help="Print the Spotify OAuth authorization URL")
     p_ex = sub.add_parser("exchange-code", help="Exchange Spotify OAuth code for a refresh token")
     p_ex.add_argument("code", help="Authorization code from the redirect URL")
@@ -118,6 +135,28 @@ def main(argv: list[str] | None = None) -> int:
         format="%(levelname)s %(name)s: %(message)s",
     )
     settings = load_settings()
+
+    if args.command == "mcp":
+        try:
+            from .mcp_server import main as mcp_main
+        except ImportError:
+            print("Install the MCP extra: pip install 'music-radar[mcp]'", file=sys.stderr)
+            return 1
+        mcp_main()
+        return 0
+
+    if args.command == "ui":
+        from .ui import serve
+
+        serve(args.port, not args.no_browser)
+        return 0
+
+    if args.command == "setup":
+        from .config import ROOT_DIR
+        from .setup_wizard import run_setup
+
+        return run_setup(ROOT_DIR / ".env", settings.spotify_client_id, settings.spotify_client_secret,
+                         settings.spotify_redirect_uri, args.github)
 
     if args.command in ("auth-url", "exchange-code"):
         if not settings.spotify_client_id or (args.command == "exchange-code" and not settings.spotify_client_secret):
@@ -173,9 +212,18 @@ def main(argv: list[str] | None = None) -> int:
                 fetched = fetched or radar_settings(profile, name)["type"] in ("press", "albums")
                 _append_summary(args.summary, result)
                 _print(result)
-            except Exception:  # one broken radar must not block the others
+            except Exception as exc:  # one broken radar must not block the others
                 logging.exception("Radar %s failed", name)
+                notify(f"Radar {name} failed", f"{type(exc).__name__}: {exc}")
                 failed = True
+        dig = profile.get("digest", {})
+        occ = last_occurrence(dig.get("schedule") or {}, datetime.now(timezone.utc))
+        last = store.last_runs().get("__digest__")
+        if occ and (last is None or last < occ) and not args.dry_run:
+            text = digest_markdown(build_digest(store, profile, dig.get("days", 7)))
+            if notify(f"Radar digest, last {dig.get('days', 7)} days", text):
+                store.record_run("__digest__", 0, 0, 0)
+            _append_summary_text(args.summary, text)
         return 1 if failed else 0
 
     if args.command == "triage":
@@ -186,12 +234,26 @@ def main(argv: list[str] | None = None) -> int:
         _print(run_radar(settings, profile, args.radar, refresh_feeds=not args.no_fetch, decide=decide))
         return 0
 
+    if args.command == "site":
+        from pathlib import Path
+
+        from .pipeline import resolve_playlist_id
+        from .site import build_site
+
+        ids = {n: resolve_playlist_id(radar_settings(profile, n), n, store) for n in profile["radars"]}
+        names = build_site(store, profile, Path(args.out), ids)
+        print(f"Built {args.out} with {len(names)} published radar(s): {', '.join(names) or 'none (set publish: true)'}")
+        return 0
+
     if args.command == "digest":
         d = build_digest(store, profile, args.days)
         if args.json:
             _print(d)
         else:
             print(digest_markdown(d))
+        if args.notify and not notify(f"Radar digest, last {args.days} days", digest_markdown(d)):
+            print("No NTFY_TOPIC or NOTIFY_WEBHOOK_URL set (or sending failed).", file=sys.stderr)
+            return 1
         return 0
 
     if args.command == "doctor":

@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import time
 import urllib.parse
+import zlib
 from typing import Optional
 
 import requests
@@ -18,13 +19,14 @@ API_BASE = "https://api.spotify.com/v1"
 # user-top-read / user-library-read are only used when profile "familiarity" is enabled.
 DEFAULT_SCOPES = (
     "playlist-modify-public playlist-modify-private playlist-read-private "
-    "user-top-read user-library-read user-library-modify"
+    "user-top-read user-library-read user-library-modify ugc-image-upload"
 )
 # Which features need which extra scopes (checked by 'cli doctor').
 FEATURE_SCOPES = {
     "familiarity": {"user-top-read", "user-library-read"},
     "learn_from_likes": {"user-library-read"},
     "triage_like": {"user-library-modify"},
+    "covers": {"ugc-image-upload"},
 }
 
 
@@ -149,6 +151,46 @@ class SpotifyClient:
         for i in range(0, len(uris), 40):
             self._request("PUT", "/me/library", params={"uris": ",".join(uris[i : i + 40])})
 
+    def get_snapshot_id(self, playlist_id: str) -> str:
+        return self._request("GET", f"/playlists/{playlist_id}", params={"fields": "snapshot_id"}).get("snapshot_id", "")
+
+    def search_artist_tracks(self, artist: str, limit: int = 10) -> list[dict]:
+        data = self._request("GET", "/search", params={"q": f'artist:"{artist}"', "type": "track", "limit": min(limit, 10)})
+        return data.get("tracks", {}).get("items", [])
+
+    def get_deep_cut(self, artist_id: str, min_age_days: int, salt: str) -> Optional[SpotifyMatch]:
+        """An older catalog track by this artist; `salt` (e.g. the ISO week) rotates which one."""
+        from datetime import date as _date
+
+        data = self._request(
+            "GET", f"/artists/{artist_id}/albums", params={"include_groups": "album,single", "limit": 20}
+        )
+        today = _date.today()
+        old = []
+        for al in data.get("items", []):
+            rd = (al.get("release_date") or "")[:10]
+            try:
+                y, m, d = (rd.split("-") + ["07", "01"])[:3] if len(rd) >= 4 else ("", "", "")
+                age = (today - _date(int(y), int(m or 7), int(d or 1))).days
+            except ValueError:
+                continue
+            if age >= min_age_days and al.get("album_type") != "compilation":
+                old.append(al)
+        if not old:
+            return None
+        pick = old[zlib.crc32(f"{artist_id}:{salt}".encode()) % len(old)]  # stable across runs, unlike hash()
+        tracks = self._request("GET", f"/albums/{pick['id']}/tracks", params={"limit": 20}).get("items", [])
+        if not tracks:
+            return None
+        t = tracks[zlib.crc32(f"{salt}:{pick['id']}".encode()) % len(tracks)]
+        return match_from_track({**t, "album": pick})
+
+    def upload_cover(self, playlist_id: str, jpeg: bytes) -> None:
+        import base64
+
+        self._request("PUT", f"/playlists/{playlist_id}/images", data=base64.b64encode(jpeg),
+                      headers={"Content-Type": "image/jpeg"})
+
     def update_playlist_details(self, playlist_id: str, description: str) -> None:
         self._request("PUT", f"/playlists/{playlist_id}", json={"description": description[:300]})
 
@@ -234,6 +276,7 @@ class SpotifyClient:
             track_uri=t["uri"],
             track_name=t["name"],
             artist_names=[a["name"] for a in t.get("artists", [])],
+            artist_ids=[a.get("id", "") for a in t.get("artists", [])],
             album_id=album.get("id", ""),
             album_name=album.get("name", ""),
             album_type=album.get("album_type", "unknown"),
@@ -272,6 +315,7 @@ class SpotifyClient:
             track_uri=lead["uri"],
             track_name=lead["name"],
             artist_names=[a["name"] for a in lead.get("artists", [])],
+            artist_ids=[a.get("id", "") for a in lead.get("artists", [])],
             album_id=album.get("id", ""),
             album_name=album.get("name", ""),
             album_type=album.get("album_type", "unknown"),
@@ -356,6 +400,7 @@ class SpotifyClient:
             track_uri=chosen["uri"],
             track_name=chosen["name"],
             artist_names=[a["name"] for a in chosen.get("artists", [])],
+            artist_ids=[a.get("id", "") for a in chosen.get("artists", [])],
             album_id=album_id,
             album_name=album.get("name", ""),
             album_type=album.get("album_type", "unknown"),
@@ -374,6 +419,7 @@ def match_from_track(t: dict) -> SpotifyMatch:
         track_uri=t["uri"],
         track_name=t.get("name", ""),
         artist_names=[a["name"] for a in t.get("artists", [])],
+        artist_ids=[a.get("id", "") for a in t.get("artists", [])],
         album_id=album.get("id", ""),
         album_name=album.get("name", ""),
         album_type=album.get("album_type", "unknown"),

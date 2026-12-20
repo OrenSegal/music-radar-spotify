@@ -4,18 +4,19 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import re
 
 import requests
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from collections import Counter
 from typing import Callable, Optional
 
 from .config import AppSettings, load_feeds, load_filters
 from .fetcher import fetch_all_sources
-from .filters import check_article_exemptions, check_spotify_match_exemptions
+from .filters import check_article_exemptions, check_spotify_match_exemptions, parse_spotify_release_date
 from .lastfm import tags_for_artists
 from .models import Article, RankedRelease, SpotifyMatch
 from .musicbrainz import fetch_indie_alt_friday_albums
@@ -36,7 +37,8 @@ class Pick:
     score: float
     source_ids: list[str] = field(default_factory=list)
     why: list[str] = field(default_factory=list)
-    bucket: str = "core"  # core | anchor | wildcard
+    bucket: str = "core"  # core | anchor | wildcard | deep_cut
+    ignore_age: bool = False  # deep cuts and best-of picks are old on purpose
 
     @property
     def artist(self) -> str:
@@ -127,6 +129,32 @@ def _norm(name: str) -> str:
     return normalize_token(name) or name.strip().lower()
 
 
+def _artist_matches(press_artist: str, spotify_artists: list[str]) -> bool:
+    """Guard against noisy headline parsing: the Spotify result must be by the artist the press named."""
+    want = _norm(press_artist)
+    if not want:
+        return False
+    for name in spotify_artists:
+        got = _norm(name)
+        if got and (got == want or (min(len(got), len(want)) >= 4 and (got in want or want in got))):
+            return True
+    return False
+
+
+def _share_capped(ranked: list[RankedRelease], n: int, share: float) -> list[RankedRelease]:
+    """Top n with no outlet behind more than share of them; refills uncapped if the pool runs short."""
+    cap, used, out = max(1, int(n * share)), {}, []
+    for r in ranked:
+        if len(out) == n:
+            break
+        if all(used.get(s, 0) < cap for s in r.unique_sources or ["?"]):
+            out.append(r)
+            for s in r.unique_sources or ["?"]:
+                used[s] = used.get(s, 0) + 1
+    out += [r for r in ranked if r not in out][: n - len(out)]
+    return out
+
+
 def _why(rel: RankedRelease) -> list[str]:
     n = len(rel.unique_sources)
     parts = [f"{n} outlet{'s' if n != 1 else ''}: {', '.join(rel.unique_sources)}"]
@@ -153,7 +181,7 @@ def _resolve_press(spotify: SpotifyClient, ranked: list[RankedRelease]) -> list[
         except requests.RequestException as exc:
             logger.warning("Spotify lookup failed for %s - %s: %s", rel.artist, rel.release_title, exc)
             continue
-        if match:
+        if match and _artist_matches(rel.artist, match.artist_names):
             picks.append(Pick(match, rel.score, rel.source_ids, _why(rel)))
     return picks
 
@@ -173,6 +201,8 @@ def _resolve_albums(spotify: SpotifyClient, ranked: list[RankedRelease], radar: 
     for rel in ranked:
         album = safe(spotify.search_album, rel.artist, rel.release_title)
         if not album or album.get("album_type") == "compilation" or not album.get("id"):
+            continue
+        if not _artist_matches(rel.artist, [a.get("name", "") for a in album.get("artists", [])]):
             continue
         prev = albums.get(album["id"])
         if prev is None or rel.score > prev[1]:
@@ -212,11 +242,18 @@ def _resolve_albums(spotify: SpotifyClient, ranked: list[RankedRelease], radar: 
     return picks
 
 
-def _resolve_playlists(spotify: SpotifyClient, radar: dict, profile: dict) -> list[Pick]:
-    """Tracks from seed playlists (friends', editorial, your own). Each extra playlist holding a track adds weight."""
+def _resolve_playlists(
+    spotify: SpotifyClient, radar: dict, profile: dict, learned: Optional[dict[str, float]] = None
+) -> list[Pick]:
+    """Tracks from seed playlists (friends', editorial, your own). Each extra playlist holding a track adds weight.
+
+    Seed playlists learn like outlets: one whose tracks you keep and like gains weight.
+    """
     picks: dict[str, Pick] = {}
+    learned = learned or {}
     for seed in radar.get("seed_playlists", []):
-        pid, label, weight = seed["id"], seed.get("label", seed["id"]), float(seed.get("weight", 1.0))
+        pid, label = seed["id"], seed.get("label", seed["id"])
+        weight = float(seed.get("weight", 1.0)) * learned.get(f"playlist:{pid}", 1.0)
         try:
             tracks = spotify.get_playlist_tracks(pid)
         except requests.RequestException as exc:
@@ -231,6 +268,85 @@ def _resolve_playlists(spotify: SpotifyClient, radar: dict, profile: dict) -> li
                 p.source_ids.append(f"playlist:{pid}")
                 p.why[0] += f", {label}"
     return list(picks.values())
+
+
+def _resolve_best_of(store: StateStore, radar: dict, name: str) -> list[Pick]:
+    """Tracks you liked from any radar (or from_radars); liked in more radars ranks higher."""
+    days = radar.get("lookback_days", 90)
+    picks: dict[str, Pick] = {}
+    for r in store.loved_rows(days, radar.get("from_radars")):
+        if r["radar"] == name:
+            continue
+        p = picks.get(r["track_id"])
+        if p is None:
+            m = SpotifyMatch(r["track_id"], r["track_uri"], r["track_name"], [r["artist"]] if r["artist"] else [],
+                             r["album_id"], "", "unknown", "", "day")
+            picks[r["track_id"]] = Pick(m, 1.0, [f"radar:{r['radar']}"], [f"you liked it in {r['radar']}"], ignore_age=True)
+        else:
+            p.score += 1.0
+            p.why[0] += f", {r['radar']}"
+    return list(picks.values())
+
+
+def _resolve_seed(spotify: SpotifyClient, radar: dict, articles: list[Article]) -> list[Pick]:
+    """Start from seed artists, follow their credited collaborators, take each one's newest track.
+
+    Collaborators the press covered in the lookback window get a bonus and the outlets in their why line.
+    """
+    covered: dict[str, set[str]] = {}
+    for a in articles:
+        covered.setdefault(_norm(a.artist), set()).add(a.source_name)
+    collabs: dict[str, tuple[str, str]] = {}  # norm -> (display name, seed it came from)
+    for seed in radar.get("seed_artists", []):
+        try:
+            for t in spotify.search_artist_tracks(seed, 10):
+                names = [a.get("name", "") for a in t.get("artists", [])]
+                if not _artist_matches(seed, names):
+                    continue
+                for n in names:
+                    if _norm(n) != _norm(seed):
+                        collabs.setdefault(_norm(n), (n, seed))
+        except requests.RequestException as exc:
+            logger.warning("Seed lookup failed for %s: %s", seed, exc)
+    picks: list[Pick] = []
+    for key, (display, seed) in list(collabs.items())[: radar.get("max_collaborators", 25)]:
+        try:
+            tracks = [t for t in spotify.search_artist_tracks(display, 10)
+                      if _artist_matches(display, [a.get("name", "") for a in t.get("artists", [])])]
+        except requests.RequestException:
+            continue
+        if not tracks:
+            continue
+        newest = max(tracks, key=lambda t: (t.get("album", {}) or {}).get("release_date", ""))
+        outlets = covered.get(key, set())
+        why = [f"worked with {seed}"] + ([f"covered by {', '.join(sorted(outlets))}"] if outlets else [])
+        picks.append(Pick(match_from_track(newest), 1.0 + 2.0 * len(outlets), sorted(outlets), why))
+    return picks
+
+
+def _add_deep_cuts(spotify: SpotifyClient, picks: list[Pick], radar: dict) -> list[Pick]:
+    """Pair the top artists of this drop with an older track from their catalog."""
+    share = float((radar.get("slots") or {}).get("deep_cuts", 0))
+    if not share:
+        return []
+    want = math.ceil(share * radar["max_tracks"]) * 2
+    salt = f"{date.today().isocalendar()[0]}-W{date.today().isocalendar()[1]}"
+    out: list[Pick] = []
+    seen: set[str] = set()
+    for p in sorted(picks, key=lambda p: p.score, reverse=True):
+        aid = (p.match.artist_ids or [""])[0]
+        if not aid or aid in seen or len(out) >= want:
+            continue
+        seen.add(aid)
+        try:
+            m = spotify.get_deep_cut(aid, radar.get("deep_cut_min_age_days", 365), salt)
+        except requests.RequestException:
+            continue
+        if m and m.track_id != p.match.track_id:
+            year = (m.release_date or "")[:4]
+            out.append(Pick(m, p.score * 0.5, list(p.source_ids), [f"deep cut from {year}, {p.artist} is in this drop"],
+                            bucket="deep_cut", ignore_age=True))
+    return out
 
 
 def affinity_artists(spotify: SpotifyClient, profile: dict) -> dict[str, str]:
@@ -266,6 +382,8 @@ def select_picks(
     affinity: Optional[dict[str, str]] = None,
     artist_tags: Optional[dict[str, set[str]]] = None,
     bans: Optional[dict[str, set[str]]] = None,
+    source_groups: Optional[dict[str, str]] = None,
+    source_outlets: Optional[dict[str, str]] = None,
 ) -> tuple[list[Pick], list[dict]]:
     """Filters, memory, taste signals, then slot-aware capped selection. Returns (selected, skipped)."""
     norm = _norm
@@ -291,7 +409,9 @@ def select_picks(
         artists, primary = set(names), (names[0] if names else "")
         tags = tags_by_artist.get(primary, set())
         reason = ""
-        is_ex, ex_reason = check_spotify_match_exemptions(m, max_release_age_days=radar["max_release_age_days"])
+        is_ex, ex_reason = check_spotify_match_exemptions(
+            m, max_release_age_days=10**6 if p.ignore_age else radar["max_release_age_days"]
+        )
         if is_ex:
             reason = ex_reason
         elif artists & banned_artists or m.track_id in banned_tracks:
@@ -327,6 +447,14 @@ def select_picks(
             adjust(mem["loved_artist_bonus"], "you liked a track by them")
         for tag in sorted(tags & set(g_boost)):
             adjust(g_boost[tag], tag)
+        fresh = radar.get("freshness") or {}
+        if fresh.get("weight") and not p.ignore_age:
+            rd = parse_spotify_release_date(m.release_date, m.release_date_precision)
+            if rd is not None:
+                share = min(1.0, max(0.0, (date.today() - rd).days / radar["max_release_age_days"]))
+                bonus = round(float(fresh["weight"]) * ((1 - share) if fresh.get("prefer", "new") == "new" else share), 2)
+                if bonus:
+                    adjust(bonus, "just out" if fresh.get("prefer", "new") == "new" else "older in the window")
         is_anchor = False
         if primary in affinity:
             adjust(aff.get("weight", 1.5), f"matches playlist {affinity[primary]}")
@@ -335,13 +463,16 @@ def select_picks(
             collab = next((a for a, n in zip(m.artist_names[1:], names[1:]) if n in affinity or n in known_a), None)
             if collab and aff.get("collaborator_weight"):
                 adjust(aff["collaborator_weight"], f"via collaborator {collab}")
-        if known_a and fam.get("enabled"):
+        known_w = radar.get("known_artist_weight", fam.get("known_artist_weight", 0))
+        if known_a and (fam.get("enabled") or radar.get("use_familiarity")):
             if artists & known_a:
-                adjust(fam["known_artist_weight"], "familiar artist")
+                if known_w:
+                    adjust(known_w, "familiar artist")
                 is_anchor = True
-            elif fam["known_artist_weight"] < 0:
+            elif known_w < 0:
                 p.why.append("new to you")
-        p.bucket = "anchor" if is_anchor else ("wildcard" if len(p.source_ids) <= 1 else "core")
+        if p.bucket != "deep_cut":
+            p.bucket = "anchor" if is_anchor else ("wildcard" if len(p.source_ids) <= 1 else "core")
         kept.append(p)
 
     kept.sort(key=lambda p: p.score, reverse=True)
@@ -352,8 +483,14 @@ def select_picks(
     per_album: Counter = Counter()
     taken: set[str] = set()
     capped: set[str] = set()
+    groups_of = source_groups or {}
+    outlet_of = source_outlets or {}  # several feeds of one outlet share its cap
+    per_source: Counter = Counter()
+    per_group: Counter = Counter()
+    src_cap = max(1, math.ceil(float(radar.get("max_source_share", 1.0)) * limit))
+    grp_cap = max(1, math.ceil(float(radar.get("max_group_share", 1.0)) * limit))
 
-    def take(pool: list[Pick], quota: int) -> None:
+    def take(pool: list[Pick], quota: int, soft_caps: bool = True) -> None:
         got = 0
         for p in pool:
             if got >= quota or len(selected) >= limit:
@@ -364,17 +501,30 @@ def select_picks(
             if per_artist[a] >= radar["max_per_artist"] or (al and per_album[al] >= radar["max_per_album"]):
                 capped.add(tid)
                 continue
+            groups = {groups_of.get(s, "other") for s in p.source_ids}
+            outlets = {outlet_of.get(s, s) for s in p.source_ids}
+            # Soft caps: a pick passes if at least one of its sources (and genre lanes) still has room,
+            # so cross-outlet consensus is never punished, only one outlet's monopoly.
+            if soft_caps and p.source_ids and (
+                all(per_source[o] >= src_cap for o in outlets) or all(per_group[g] >= grp_cap for g in groups)
+            ):
+                continue
             taken.add(tid)
             per_artist[a] += 1
+            per_source.update(outlets)
+            per_group.update(groups)
             if al:
                 per_album[al] += 1
             selected.append(p)
             got += 1
 
-    # Reserve slots first (anchors keep the vibe, wildcards widen it), then fill by score.
-    for bucket in ("anchor", "wildcard"):
+    # Reserve slots first (anchors keep the vibe, wildcards widen it), then fill by score,
+    # then top up past the source/genre caps if the pool was too narrow to fill the drop.
+    for bucket in ("anchor", "wildcard", "deep_cut"):
         take([p for p in kept if p.bucket == bucket], round(float(slots.get(bucket + "s", 0)) * limit))
-    take(kept, limit)
+    rest = [p for p in kept if p.bucket != "deep_cut"]  # deep cuts only enter through their slot
+    take(rest, limit)
+    take(rest, limit, soft_caps=False)
     for p in kept:
         if p.match.track_id in capped and p.match.track_id not in taken:
             skipped.append({"artist": p.artist, "track": p.match.track_name, "reason": "variety_cap"})
@@ -440,9 +590,11 @@ def plan_playlist(
     }
 
 
-def _default_description(feeds_names: list[str], radar: dict) -> str:
-    names = ", ".join(dict.fromkeys(feeds_names))
-    return f"{radar['name']}: new releases picked from {names}. Compilations & old releases excluded."[:300]
+def _default_description(feeds_names: list[str], radar: dict, site_url: str = "") -> str:
+    """Searchable on Spotify: says what it is and where it comes from; links the public page when there is one."""
+    names = ", ".join(list(dict.fromkeys(feeds_names))[:6])
+    more = f" Why each track is here: {site_url}" if site_url else ""
+    return f"{radar['name']}: new music picked from {names} and more.{more}"[:300]
 
 
 def resolve_playlist_id(radar: dict, name: str, store: StateStore) -> str:
@@ -485,7 +637,7 @@ def run_radar(
 ) -> dict:
     """Run one radar. `decide` (used by 'cli triage') can drop or reorder picks before anything is written."""
     radar = radar_settings(profile, name)
-    is_press = radar["type"] in ("press", "albums")
+    is_press = radar["type"] in ("press", "albums", "seed")
     if refresh_feeds and is_press:
         scan_and_store(settings, profile)
 
@@ -504,10 +656,15 @@ def run_radar(
     if is_press:
         hours = radar.get("lookback_hours") or radar["lookback_days"] * 24
         since = datetime.now(timezone.utc) - timedelta(hours=hours)
-        articles = [a for a in store.get_articles_since(since) if a.release_kind in radar["release_kinds"]]
+        lanes = set(radar.get("source_groups") or [])
+        lane_of = {f.id: f.group for f in feeds}
+        articles = [
+            a for a in store.get_articles_since(since)
+            if a.release_kind in radar["release_kinds"] and (not lanes or lane_of.get(a.source_id) in lanes)
+        ]
         ranked = rank_weekly_releases(
             articles, source_weights=weights, top_n=radar["candidate_pool"], scoring=profile["scoring"]
-        )
+        ) if radar["type"] != "seed" else []
     base = {"radar": name, "type": radar["type"], "articles_considered": len(articles), "learned_source_weights": learned}
 
     if spotify is None:
@@ -517,7 +674,7 @@ def run_radar(
             "note": "No Spotify credentials: press ranking only, before Spotify filters, caps and memory.",
             "candidates": [
                 {"artist": r.artist, "title": r.release_title, "score": r.score, "why": "; ".join(_why(r))}
-                for r in ranked[: radar["max_tracks"]]
+                for r in _share_capped(ranked, radar["max_tracks"], radar.get("max_source_share", 1.0))
             ],
         }
 
@@ -525,8 +682,13 @@ def run_radar(
         picks = _resolve_press(spotify, ranked)
     elif radar["type"] == "albums":
         picks = _resolve_albums(spotify, ranked, radar, profile)
+    elif radar["type"] == "seed":
+        picks = _resolve_seed(spotify, radar, articles)
+    elif radar["type"] == "best_of":
+        picks = _resolve_best_of(store, radar, name)
     else:
-        picks = _resolve_playlists(spotify, radar, profile)
+        picks = _resolve_playlists(spotify, radar, profile, learned)
+    picks += _add_deep_cuts(spotify, picks, radar)
 
     known_id = store.get_playlist_id(name)
     playlist_id = resolve_playlist_id(radar, name, store)
@@ -534,10 +696,11 @@ def run_radar(
         playlist_id = spotify.ensure_playlist(
             "",
             radar["name"],
-            radar.get("description") or _default_description([f.name for f in feeds], radar),
+            radar.get("description") or _default_description([f.name for f in feeds], radar, profile.get("site", {}).get("url", "")),
             public=radar["public"],
         )
         logger.warning("Created playlist %s for radar %r; save it as %s", playlist_id, name, radar.get("playlist_env"))
+    snapshot = spotify.get_snapshot_id(playlist_id) if playlist_id and not dry_run else ""
     current = spotify.get_playlist_items(playlist_id) if playlist_id else []
     current_ids = {i for i, _ in current}
     # A different playlist than last time: the ledger describes the old one, so start over.
@@ -546,13 +709,18 @@ def run_radar(
     # Read what the user removed before selecting, so a just-deleted track can't come straight back.
     active = store.active_track_ids(name)
     gone = set() if adopt or not playlist_id else active - current_ids
+    if radar.get("removal_means") == "done":
+        gone = set()  # removing a track here means "heard it", not "not for me"
     if len(active) >= 5 and len(gone) / len(active) >= mem.get("mass_removal_ratio", 0.8):
         gone = set()  # playlist was cleared or swapped: not a taste signal
     if not dry_run:
         if switched:
             store.mark_removed(name, active, by="reset")
         elif not adopt:
-            store.reconcile(name, current_ids, mem.get("mass_removal_ratio", 0.8))
+            store.reconcile(
+                name, current_ids, mem.get("mass_removal_ratio", 0.8),
+                by="done" if radar.get("removal_means") == "done" else "user",
+            )
         store.set_playlist_id(name, playlist_id)
 
     fam, genres = profile.get("familiarity", {}), profile.get("genres", {})
@@ -578,10 +746,13 @@ def run_radar(
         recent_artists=recent_artists,
         rejected_artists=store.user_rejected_artists(mem["rejected_window_days"]),
         loved_artists=store.loved_artists(learning["window_days"]),
-        known_artists=spotify.get_known_artists(fam["time_ranges"]) if fam.get("enabled") else set(),
+        known_artists=spotify.get_known_artists(fam.get("time_ranges", ["short_term", "medium_term", "long_term"]))
+        if fam.get("enabled") or radar.get("use_familiarity") else set(),
         affinity=affinity_artists(spotify, profile) if profile.get("affinity", {}).get("playlists") else {},
         artist_tags=artist_tags,
         bans=store.active_bans(),
+        source_groups={f.id: f.group for f in feeds},
+        source_outlets={f.id: f.name for f in feeds},
     )
     if decide is not None:
         selected = decide(selected, spotify, store)
@@ -614,6 +785,10 @@ def run_radar(
     if dry_run:
         return result
 
+    # Someone edited the playlist while we were working: don't overwrite it; the next tick retries.
+    if plan["write"] and snapshot and spotify.get_snapshot_id(playlist_id) != snapshot:
+        logger.warning("Playlist %s changed during the run; skipping the write", playlist_id)
+        return {**result, "mode": "skipped_concurrent_edit"}
     if plan["write"] == "add":
         spotify.add_tracks(playlist_id, plan["uris"])
     elif plan["write"] == "replace":
@@ -642,11 +817,20 @@ def run_radar(
         store.record_added(name, [{"track_id": i, "track_uri": uri_of[i], "why": "adopted from existing playlist"} for i in kept_existing])
     store.mark_removed(name, set(plan["remove"]), by="radar")
     if plan["write"] and radar.get("update_description"):
-        desc = radar.get("description") or _default_description([f.name for f in feeds], radar)
+        desc = radar.get("description") or _default_description([f.name for f in feeds], radar, profile.get("site", {}).get("url", ""))
         try:
             spotify.update_playlist_details(playlist_id, f"{desc} Updated {datetime.now(timezone.utc):%Y-%m-%d}.")
         except requests.RequestException as exc:
             logger.warning("Couldn't update playlist description: %s", exc)
+    if plan["write"] and radar.get("cover", True) and "ugc-image-upload" in getattr(spotify, "granted_scopes", set()):
+        from .site import cover_jpeg
+
+        jpeg = cover_jpeg(radar["name"], f"Updated {datetime.now(timezone.utc):%b %d}")
+        if jpeg:
+            try:
+                spotify.upload_cover(playlist_id, jpeg)
+            except requests.RequestException as exc:
+                logger.warning("Couldn't set playlist cover: %s", exc)
     store.record_run(name, len(plan["add"]), len(plan["remove"]), len(gone))
     return result
 

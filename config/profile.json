@@ -95,7 +95,11 @@
       "anchors": 0,
       "wildcards": 0
     },
-    "update_description": false
+    "update_description": false,
+    "max_source_share": 0.34,
+    "max_group_share": 1,
+    "_diversity_doc": "max_source_share / max_group_share: the most of a drop one outlet / one genre lane (feeds.json 'group') may fill. Soft: they're relaxed only if the drop would otherwise be short. source_groups: limit a radar to some lanes, e.g. ['jazz', 'global'].",
+    "publish": false
   },
   "scheduler": {
     "_doc": "The hourly workflow runs each radar whose schedule slot has passed and that hasn't run since. grace_hours covers late cron starts and retries a failed run.",
@@ -119,6 +123,24 @@
     "user_agent": "",
     "timeout": 15,
     "max_workers": 6
+  },
+  "digest": {
+    "_doc": "Weekly digest sent by the hourly workflow to NTFY_TOPIC and/or NOTIFY_WEBHOOK_URL. Failures of any radar are sent there too.",
+    "schedule": {
+      "tz": "America/New_York",
+      "days": [
+        "sun"
+      ],
+      "hour": 18
+    },
+    "days": 7
+  },
+  "site": {
+    "_doc": "Public site built by 'cli site' and the workflow when PUBLISH_SITE=true. Only radars with publish: true appear, and their playlists should be public.",
+    "title": "Music Radar",
+    "description": "Playlists built from what independent music outlets are covering, every week.",
+    "url": "",
+    "template_url": "https://github.com/OrenSegal/music-radar-spotify"
   },
   "radars": {
     "daily": {
