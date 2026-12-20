@@ -4,6 +4,18 @@ Spotify playlists built from what music outlets are covering, shaped by what you
 
 Forked from [nimrodgold/music-radar-spotify](https://github.com/nimrodgold/music-radar-spotify).
 
+## Pick a path
+
+Three ways to run it, all free. Each ends with `music-radar doctor`, which checks every piece and says what's missing.
+
+| | You get | You need | Steps |
+| --- | --- | --- | --- |
+| **1. Just me, hands off** | Playlists that refresh on schedule; you steer them in Spotify by liking and removing | A GitHub account and a Spotify app | Click **Use this template**, clone it, run `music-radar setup --github`, turn on Actions |
+| **2. Me and my assistant** | Path 1, plus "make my weekly more adventurous" or "start a techno radar" in Claude or another MCP client | Path 1, plus this repo on your computer | `claude mcp add music-radar -- .venv/bin/music-radar mcp`, and set `"control": {"run_via": "github"}` |
+| **3. Share it** | A public page per radar with the playlist, reasons, RSS and a share button, listed in everyone else's gallery | Path 1 | `music-radar setup --share`, then `"publish": true` on the radars you want public |
+
+Everything runs on GitHub's free tier: Actions runs the radars, Pages hosts the site and your repo holds the settings. There's no server and nothing to pay for.
+
 ## How you use it
 
 **In Spotify.** Each radar is a playlist that refreshes on its own schedule. The playlist is the interface:
@@ -32,6 +44,35 @@ Save, preview, done. Every slider starts at 50, which means "the defaults", and 
 | `weekly` | The 25 releases most covered this week, weighted by editorial picks and review scores. | Monday 09:00 New York |
 | `anticipated` | One track from each of the 15 most covered new albums, plus MusicBrainz New Music Friday releases. | Friday 00:00 Tel Aviv |
 
+| `radio` | Tracks that KEXP, BBC 6 Music and KCRW played this week, new releases first; more stations count for more. | Wednesday 15:00 UTC |
+| `fresh` | New releases from ListenBrainz (MusicBrainz data) with your tags, press coverage counting extra. Long-tail by nature. | Saturday 15:00 UTC |
+
+### Scene paths
+
+Start a radar for a scene in one line. Each path bundles outlets, radio stations and genre tags:
+
+```bash
+music-radar paths                                   # list them
+music-radar new techno --path electronic --kind radio
+music-radar new jazz_new --path jazz --kind fresh
+music-radar new indie --path indie                  # press coverage, radio as a bonus
+```
+
+| Path | Outlets | Stations |
+| --- | --- | --- |
+| indie | Pitchfork, Stereogum, DIY, Clash and others | KEXP, BBC 6 Music |
+| electronic | Mixmag, DJ Mag, Inverted Audio, Stamp the Wax, 5 Mag | SomaFM Beat Blender, cliqhop, Lush; FIP |
+| hiphop | HipHopDX, Uproxx | SomaFM Fluid, KCRW |
+| jazz | London Jazz News | SomaFM Sonic Universe, FIP |
+| experimental | The Quietus | SomaFM Drone Zone, Doomed |
+| folk | Aquarium Drunkard, No Depression, Saving Country Music | SomaFM Folk Forward, Boot Liquor |
+| metal | Decibel | SomaFM Metal Detector |
+| global | all outlets | FIP, SomaFM Suburbs of Goa |
+
+For electronic music, Resident Advisor has no feed and its robots.txt blocks automated access to its API. So that path leans on radio plays and tagged new releases, with Mixmag and DJ Mag for press. Add your own paths under `paths` in the profile.
+
+Any radar also gets a bonus for artists on the radio lately, and for artists similar to ones you liked (from ListenBrainz). Set `signals.rotation_weight` and `signals.similar_weight` to 0 to turn those off.
+
 You can add more radars (from your assistant, or in `config/my-profile.json`):
 
 - **`press`** radars, optionally limited to genre lanes: `indie`, `rock`, `experimental`, `folk`, `americana`, `country`, `metal`, `hiphop`, `pop`, `electronic`, `jazz`.
@@ -41,7 +82,7 @@ You can add more radars (from your assistant, or in `config/my-profile.json`):
 
 ## Sources
 
-33 feeds from 26 outlets, set in `config/feeds.json`: Pitchfork, Stereogum, Consequence, NPR Music, Gorilla vs. Bear, Bandcamp Daily, Paste, The Line of Best Fit, KEXP, The Quietus, DIY, Clash, BrooklynVegan, PopMatters, NME, SPIN, Aquarium Drunkard, No Depression, Saving Country Music, Decibel, HipHopDX, Uproxx, Inverted Audio, DJ Mag, Mixmag and London Jazz News. Each has a weight and a genre lane, and `"enabled": false` turns one off.
+35 feeds from 28 outlets, set in `config/feeds.json`: Pitchfork, Stereogum, Consequence, NPR Music, Gorilla vs. Bear, Bandcamp Daily, Paste, The Line of Best Fit, KEXP, The Quietus, DIY, Clash, BrooklynVegan, PopMatters, NME, SPIN, Aquarium Drunkard, No Depression, Saving Country Music, Decibel, HipHopDX, Uproxx, Inverted Audio, DJ Mag, Mixmag, Stamp the Wax, 5 Mag and London Jazz News. Each has a weight and a genre lane, and `"enabled": false` turns one off.
 
 Headlines are parsed into artist and title, and a Spotify match only counts if it's by the artist the outlet named. Compilations, reissues, anniversary editions, roundups and non-release stories are filtered out.
 
@@ -61,7 +102,9 @@ Every track carries a reason, for example `3 outlets: DIY, Pitchfork, Stereogum;
 - Make a radar's playlist public (`"public": true`) and it's searchable in Spotify by its name and description. The description names the outlets it draws on.
 - A playlist the radar creates gets a generated cover with its name and date. Set `"cover": true` to refresh the cover on every run; covers on playlists you made are left alone otherwise.
 - Friends' public playlists can feed a `playlists` radar of yours.
-- Optional: a static page per radar with a Spotify embed, a reason per track, an RSS feed and a preview image for links (`music-radar site`, or set `PUBLISH_SITE=true` for GitHub Pages). Only radars with `"publish": true` appear.
+- Optional: a static page per radar with a Spotify embed, a reason per track, an RSS feed, a preview image for links and a share button (`music-radar setup --share` sets it up on GitHub Pages). Only radars with `"publish": true` appear.
+- Every public site lists the other public radars. `setup --share` tags your repo with the `music-radar-spotify` topic, and each site's gallery finds the others through GitHub search, so there's no central server. Each page also has a **Make your own radar, free** button that starts a copy of the template.
+- Covers on radar-made playlists show your site's address, so a playlist found in Spotify leads back to the page and the template.
 
 ## Setup
 
@@ -80,11 +123,15 @@ You need a Spotify app from the [developer dashboard](https://developer.spotify.
 claude mcp add music-radar -- /path/to/music-radar-spotify/.venv/bin/music-radar mcp
 ```
 
-Other MCP clients take the same command. The tools are `list_radars`, `set_dials`, `preview_radar`, `run_radar`, `why_track`, `ban`, `unban`, `create_radar` and `taste_digest`.
+Other MCP clients take the same command. The tools are `list_radars`, `list_paths`, `set_dials`, `preview_radar`, `run_radar`, `why_track`, `ban`, `unban`, `create_radar`, `taste_profile` and `taste_digest`. The `tune_my_radars` prompt has the assistant read your taste profile and suggest up to three changes.
 
 Dials, new radars and bans from the assistant or the slider page land in `config/my-profile.json`. Commit it so the scheduled runs use them too.
 
 If the radars run on GitHub Actions, set `"control": {"run_via": "github"}` in that file. Then "run my weekly now" asks the workflow to run, through the `gh` CLI, instead of writing to Spotify from your laptop. That keeps one history and one set of playlist ids. `why_track` and `taste_digest` read the local database, so they only see scheduled runs with the default `commit` state backend after a `git pull`.
+
+### Radio history
+
+KEXP and KCRW keep a history, so one scan a day sees the whole week. SomaFM, BBC 6 Music and FIP only show what's playing now. Set `"radio": {"poll_every_hours": 1}` to sample them every hour (about 720 short runs a month: free on a public repo, within the free 2,000 minutes on a private one).
 
 ## Running on a schedule (GitHub Actions)
 

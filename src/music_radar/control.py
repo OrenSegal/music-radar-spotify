@@ -55,9 +55,22 @@ class Radar:
         dials = save_dials(self.override_path, radar, values)
         return {"radar": radar, "dials": dials, "means": dial_overrides(dials), "saved_to": str(self.override_path)}
 
-    def create_radar(self, name: str, title: str, lanes: Optional[list[str]] = None, seed_artists: Optional[list[str]] = None,
+    def paths(self) -> dict:
+        return {k: v for k, v in self.profile.get("paths", {}).items() if not k.startswith("_")}
+
+    def create_radar(self, name: str, title: str = "", lanes: Optional[list[str]] = None, seed_artists: Optional[list[str]] = None,
                      seed_playlists: Optional[list[str]] = None, max_tracks: int = 20, weekday: str = "fri", hour: int = 9,
-                     tz: str = "UTC") -> dict:
+                     tz: str = "UTC", path: Optional[str] = None, kind: str = "press") -> dict:
+        """kind with a path: press (outlets in its lanes, radio as a bonus), radio (its stations) or fresh (its tags)."""
+        if path:
+            p = self.paths().get(path)
+            if not p:
+                raise ValueError(f"unknown path {path!r}; available: {sorted(self.paths())}")
+            if kind not in ("press", "radio", "fresh"):
+                raise ValueError("kind must be press, radio or fresh")
+            lanes = lanes or p.get("lanes") or None
+            title = title or (p["title"] if kind == "press" else f"{p['title']} ({kind})")
+        title = title or name.replace("_", " ").title()
         if not name.replace("_", "").isalnum():
             raise ValueError("name must be letters, digits and underscores")
         if name in self.profile["radars"]:
@@ -70,10 +83,16 @@ class Radar:
             cfg |= {"type": "playlists", "seed_playlists": [{"id": p, "label": p} for p in seed_playlists]}
         elif seed_artists:
             cfg |= {"type": "seed", "seed_artists": seed_artists, "lookback_days": 14}
+        elif path and kind == "radio":
+            cfg |= {"type": "radio", "lookback_days": 7, "max_release_age_days": 120}
+        elif path and kind == "fresh":
+            cfg |= {"type": "fresh", "lookback_days": 7, "tags": self.paths()[path]["tags"]}
         else:
             cfg |= {"type": "press", "lookback_days": 7}
-        if lanes:
+        if lanes and cfg["type"] == "press":
             cfg["source_groups"] = lanes
+        if path:
+            cfg["stations"] = self.paths()[path].get("stations", [])  # polled on scans; on-air bonus everywhere
         trial = self.profile
         trial["radars"][name] = cfg
         validate_profile(trial)  # refuse to save something the scheduler would choke on
@@ -112,6 +131,31 @@ class Radar:
 
     def unban(self, kind: str, value: str) -> bool:
         return remove_ban(self.override_path, kind, value) or self.store.remove_ban(kind, value)
+
+    def taste_profile(self, days: int = 90) -> dict:
+        """What the ledger says about taste: for an assistant to reason over and suggest dial or path changes."""
+        from collections import Counter
+
+        import json
+        from datetime import datetime, timedelta, timezone
+
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+        rows = [r for r in self.store.export_rows() if (r.get("added_at") or "") >= cutoff]
+        liked = Counter(r["artist"] for r in rows if r.get("loved"))
+        removed = Counter(r["artist"] for r in rows if r.get("removed_by") == "user")
+        by_source = Counter()
+        for r in rows:
+            for s in json.loads(r.get("source_ids_json") or "[]"):
+                if s:
+                    by_source[(s, "liked" if r.get("loved") else "removed" if r.get("removed_by") == "user" else "kept")] += 1
+        prof = self.profile
+        return {
+            "days": days, "tracks_added": len(rows),
+            "liked_artists": liked.most_common(15), "removed_artists": removed.most_common(15),
+            "outcomes_by_source": [{"source": s, "outcome": o, "n": n} for (s, o), n in by_source.most_common(30)],
+            "radars": self.radars(), "paths": sorted(self.paths()),
+            "signals": prof.get("signals", {}), "stations": prof.get("radio", {}).get("stations", []),
+        }
 
     def digest(self, days: int = 7) -> str:
         return digest_markdown(build_digest(self.store, self.profile, days))

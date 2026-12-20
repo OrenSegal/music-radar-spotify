@@ -68,6 +68,10 @@ def main(argv: Optional[list[str]] = None) -> int:
     occ = last_occurrence((profile.get("digest") or {}).get("schedule") or {}, datetime.now(timezone.utc))
     if occ and (last_runs.get("__digest__") is None or last_runs["__digest__"] < occ):
         due.append("__digest__")  # run-due sends it
+    hours = (profile.get("radio") or {}).get("poll_every_hours") or 0
+    last = last_runs.get("__radio__")
+    if hours and (last is None or (datetime.now(timezone.utc) - last).total_seconds() >= hours * 3600 - 300):
+        due.append("__radio__")  # run-due polls the stations; keep in step with pipeline.radio_poll_due
     print(" ".join(due))
     return 0
 

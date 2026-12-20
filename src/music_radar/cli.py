@@ -119,6 +119,16 @@ def main(argv: list[str] | None = None) -> int:
 
     p_setup = sub.add_parser("setup", help="Guided setup: Spotify login, .env, optional GitHub secrets")
     p_setup.add_argument("--github", action="store_true", help="Also store the credentials as GitHub Actions secrets (gh)")
+    p_setup.add_argument("--share", action="store_true", help="Also turn on the public site and list it in other radars' galleries")
+    p_new = sub.add_parser("new", help="Add a radar, e.g. new techno --path electronic --kind radio")
+    p_new.add_argument("name")
+    p_new.add_argument("--path", help="scene bundle from the profile's paths")
+    p_new.add_argument("--kind", default="press", choices=["press", "radio", "fresh"])
+    p_new.add_argument("--title", default="")
+    p_new.add_argument("--day", default="fri")
+    p_new.add_argument("--hour", type=int, default=9)
+    p_new.add_argument("--tz", default="UTC")
+    sub.add_parser("paths", help="List scene bundles")
     sub.add_parser("mcp", help="Run the MCP server (stdio) so assistants can steer your radars")
     p_ui = sub.add_parser("ui", help="Open the three-slider settings page (local only)")
     p_ui.add_argument("--port", type=int, default=8765)
@@ -135,6 +145,18 @@ def main(argv: list[str] | None = None) -> int:
         format="%(levelname)s %(name)s: %(message)s",
     )
     settings = load_settings()
+
+    if args.command in ("new", "paths"):
+        from .control import Radar
+
+        ctl = Radar(settings)
+        if args.command == "paths":
+            for k, v in ctl.paths().items():
+                print(f"{k:13} {v['title']}: lanes {', '.join(v.get('lanes') or ['all'])}; stations {', '.join(v.get('stations', []))}")
+            return 0
+        out = ctl.create_radar(args.name, args.title, path=args.path, kind=args.kind, weekday=args.day, hour=args.hour, tz=args.tz)
+        print(json.dumps(out, indent=2))
+        return 0
 
     if args.command == "mcp":
         try:
@@ -156,7 +178,8 @@ def main(argv: list[str] | None = None) -> int:
         from .setup_wizard import run_setup
 
         return run_setup(ROOT_DIR / ".env", settings.spotify_client_id, settings.spotify_client_secret,
-                         settings.spotify_redirect_uri, args.github)
+                         settings.spotify_redirect_uri, args.github or args.share, args.share,
+                         load_profile(settings.profile_path, settings.profile_override_path).get("site", {}).get("topic", "music-radar-spotify"))
 
     if args.command in ("auth-url", "exchange-code"):
         if not settings.spotify_client_id or (args.command == "exchange-code" and not settings.spotify_client_secret):
@@ -209,13 +232,20 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 result = run_radar(settings, profile, name, dry_run=args.dry_run, refresh_feeds=not fetched)
                 # one feed scan serves every press radar in this run; playlists radars don't scan
-                fetched = fetched or radar_settings(profile, name)["type"] in ("press", "albums")
+                fetched = fetched or radar_settings(profile, name)["type"] in ("press", "albums", "seed", "radio", "fresh")
                 _append_summary(args.summary, result)
                 _print(result)
             except Exception as exc:  # one broken radar must not block the others
                 logging.exception("Radar %s failed", name)
                 notify(f"Radar {name} failed", f"{type(exc).__name__}: {exc}")
                 failed = True
+        from .pipeline import poll_radio, radio_poll_due
+
+        if radio_poll_due(profile, store.last_runs()) and not args.dry_run:
+            try:
+                poll_radio(store, profile)
+            except Exception as exc:  # radio is a bonus signal; never fail the run over it
+                logging.warning("Radio poll failed: %s", exc)
         dig = profile.get("digest", {})
         occ = last_occurrence(dig.get("schedule") or {}, datetime.now(timezone.utc))
         last = store.last_runs().get("__digest__")

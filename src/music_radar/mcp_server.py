@@ -62,17 +62,36 @@ def build_server(radar: Optional[Radar] = None):
         return "removed" if r.unban(kind, value) else "no such ban"
 
     @server.tool()
-    def create_radar(name: str, title: str, lanes: Optional[list[str]] = None, seed_artists: Optional[list[str]] = None,
+    def create_radar(name: str, title: str = "", path: Optional[str] = None, kind: str = "press",
+                     lanes: Optional[list[str]] = None, seed_artists: Optional[list[str]] = None,
                      seed_playlists: Optional[list[str]] = None, max_tracks: int = 20, weekday: str = "fri",
                      hour: int = 9, tz: str = "UTC") -> dict:
-        """New weekly radar. lanes limits genres (see list_radars); seed_artists follows their collaborators;
-        seed_playlists (Spotify playlist ids) pulls new releases from those playlists. Its playlist is created on first run."""
-        return r.create_radar(name, title, lanes, seed_artists, seed_playlists, max_tracks, weekday, hour, tz)
+        """New weekly radar. Easiest: path (a scene from list_paths) with kind press (outlets), radio (what its stations
+        play) or fresh (new releases with its tags). Or: lanes limits outlets by genre; seed_artists follows their
+        collaborators; seed_playlists (Spotify ids) pulls new releases from those playlists. Playlist is made on first run."""
+        return r.create_radar(name, title, lanes, seed_artists, seed_playlists, max_tracks, weekday, hour, tz, path, kind)
+
+    @server.tool()
+    def list_paths() -> dict:
+        """Scene starter bundles (indie, electronic, hiphop, jazz, ...): outlets, radio stations and tags for each."""
+        return r.paths()
+
+    @server.tool()
+    def taste_profile(days: int = 90) -> dict:
+        """Liked and removed artists, outcomes per source, current dials and paths. Read this before suggesting changes."""
+        return r.taste_profile(days)
 
     @server.tool()
     def taste_digest(days: int = 7) -> str:
         """Markdown summary: what was added, kept, liked and removed, top outlets, learned weights, dead feeds."""
         return r.digest(days)
+
+    @server.prompt()
+    def tune_my_radars() -> str:
+        """Review taste and suggest changes."""
+        return ("Call taste_profile and list_radars. In plain words, say what I keep, like and remove, and which sources "
+                "work for me. Suggest at most three changes (dials, a new path radar, a ban), each with its reason, "
+                "and preview before applying anything I approve.")
 
     return server
 

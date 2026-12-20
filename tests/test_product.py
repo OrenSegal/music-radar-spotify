@@ -30,6 +30,7 @@ def test_site_publishes_only_opted_in_radars_and_escapes(tmp_path: Path, profile
     assert "from <a href=\"https://www.spotify.com\">Spotify</a>" in page  # attribution
     assert 'og:image" content="https://example.github.io/radar/weekly/card.png' in page
     assert (out / "weekly" / "card.png").stat().st_size > 1000
+    assert 'id="gallery"' in page and 'data-topic="music-radar-spotify"' in page and "shareRadar" in page
     assert not (out / "daily").exists() and "Private" not in (out / "index.html").read_text()
     channel = ET.fromstring((out / "weekly" / "feed.xml").read_text()).find("channel")
     assert channel.find("item/title").text == "A & B - <script>x</script>"  # escaped in XML, intact once parsed

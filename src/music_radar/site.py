@@ -29,7 +29,7 @@ main{max-width:860px;margin:0 auto;padding:32px 20px 64px}h1{font-size:2rem;marg
 a{color:inherit}a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.muted{color:var(--muted)}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px;margin:20px 0}
 .btn{display:inline-block;padding:8px 14px;border-radius:999px;background:var(--accent);color:#000;text-decoration:none;font-weight:600;margin-right:8px}
-.btn.alt{background:transparent;border:1px solid var(--line);color:var(--fg)}
+.btn.alt{background:transparent;border:1px solid var(--line);color:var(--fg)}button.btn{font:inherit;cursor:pointer}
 ol{padding-left:1.4em}li{margin:8px 0}.why{display:block;font-size:.9rem;color:var(--muted)}
 iframe{border:0;border-radius:12px;width:100%;height:352px;margin:12px 0}footer{margin-top:48px;font-size:.85rem}
 """
@@ -146,9 +146,42 @@ def cover_jpeg(title: str, subtitle: str) -> bytes | None:
     return buf.getvalue()
 
 
+GALLERY_JS = """<script>
+(async () => {
+  const box = document.getElementById("gallery"), topic = box.dataset.topic, me = location.origin + location.pathname;
+  try {
+    const r = await fetch("https://api.github.com/search/repositories?q=topic:" + encodeURIComponent(topic) + "&sort=updated&per_page=30");
+    const items = ((await r.json()).items || []).filter(x => x.homepage && !me.startsWith(x.homepage.replace(/\\/$/, "")));
+    if (!items.length) { box.textContent = "No other public radars yet. Make one and it shows up here."; return; }
+    const ul = document.createElement("ul");
+    for (const x of items) { const li = document.createElement("li"), a = document.createElement("a");
+      a.href = x.homepage; a.textContent = x.description || x.full_name; a.rel = "noopener"; li.append(a); ul.append(li); }
+    box.replaceChildren(ul);
+  } catch { box.textContent = "Couldn't load the list right now."; }
+})();
+function shareRadar(btn) {
+  const data = {title: document.title, url: location.href};
+  if (navigator.share) navigator.share(data).catch(() => {});
+  else navigator.clipboard.writeText(location.href).then(() => { btn.textContent = "Link copied"; });
+}
+</script>"""
+
+
+def _share_bits(site: dict) -> str:
+    """Share button, make-your-own button and the gallery of other people's public radars (GitHub topic search)."""
+    make = (f'<a class="btn" href="{e(site["template_url"].rstrip("/"))}/generate">Make your own radar, free</a>'
+            if site.get("template_url") else "")
+    return (f'<p><button class="btn alt" onclick="shareRadar(this)">Share</button>{make}</p>'
+            f'<h2>Other people\'s radars</h2><div id="gallery" class="muted" data-topic="{e(site.get("topic", "music-radar-spotify"))}">'
+            f'Loading...</div>{GALLERY_JS}')
+
+
 def build_site(store: StateStore, profile: dict, out: Path, playlist_ids: dict[str, str]) -> list[str]:
     """Write the site to `out`. Returns the published radar names."""
-    site = profile.get("site", {})
+    import os
+
+    site = dict(profile.get("site", {}))
+    site["url"] = site.get("url") or os.getenv("SITE_URL", "")  # the Pages workflow passes its URL
     base = site.get("url", "").rstrip("/")
     published = [n for n in profile["radars"] if radar_settings(profile, n).get("publish")]
     out.mkdir(parents=True, exist_ok=True)
@@ -177,6 +210,7 @@ def build_site(store: StateStore, profile: dict, out: Path, playlist_ids: dict[s
             f'<a class="btn alt" href="feed.xml">RSS</a>{embed}'
             f"<h2>On the playlist now</h2><ol>{''.join(_track_li(x) for x in current[:50])}</ol>"
             f"<h2>Past drops</h2>{archive or '<p class=muted>None yet.</p>'}"
+            + _share_bits(site)
         )
         (rdir / "index.html").write_text(_page(r["name"], body, site, og), encoding="utf-8")
         (rdir / "feed.xml").write_text(_rss(r["name"], f"{base}/{name}/", rows), encoding="utf-8")
@@ -186,7 +220,7 @@ def build_site(store: StateStore, profile: dict, out: Path, playlist_ids: dict[s
             f"<ol>{''.join(_track_li(x) for x in current[:5])}</ol></section>"
         )
     intro = e(site.get("description", "Playlists built from what independent music outlets are covering, every week."))
-    index = f"<h1>{e(site.get('title', 'Music Radar'))}</h1><p class=muted>{intro}</p>{''.join(cards) or '<p>No published radars yet.</p>'}"
+    index = f"<h1>{e(site.get('title', 'Music Radar'))}</h1><p class=muted>{intro}</p>{''.join(cards) or '<p>No published radars yet.</p>'}{_share_bits(site)}"
     (out / "index.html").write_text(_page(site.get("title", "Music Radar"), index, site, {"title": site.get("title", "Music Radar"), "description": intro, "url": base or None}), encoding="utf-8")
     all_rows.sort(key=lambda x: x["added_at"], reverse=True)
     (out / "feed.xml").write_text(_rss(site.get("title", "Music Radar"), base or "/", all_rows), encoding="utf-8")

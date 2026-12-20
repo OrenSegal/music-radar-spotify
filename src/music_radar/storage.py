@@ -104,6 +104,16 @@ class StateStore:
                     playlist_id TEXT NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS radio_plays (
+                    station TEXT NOT NULL,
+                    artist TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    album TEXT DEFAULT '',
+                    release_date TEXT DEFAULT '',
+                    played_at TEXT NOT NULL,
+                    PRIMARY KEY (station, artist, title, played_at)
+                );
+
                 CREATE TABLE IF NOT EXISTS bans (
                     kind TEXT NOT NULL,
                     value TEXT NOT NULL,
@@ -399,6 +409,7 @@ class StateStore:
                 "SELECT * FROM radar_runs WHERE ran_at >= ? ORDER BY ran_at", (cutoff,)
             ).fetchall()]
 
+    # artist_tags doubles as a small key -> list cache ("mbid:<name>", "similar:<mbid>") for other lookups.
     def cached_tags(self, artist: str, max_age_days: int) -> Optional[list[str]]:
         cutoff = (datetime.now(timezone.utc) - timedelta(days=max_age_days)).isoformat()
         with self._connect() as conn:
@@ -413,6 +424,28 @@ class StateStore:
                 "INSERT OR REPLACE INTO artist_tags (artist, tags_json, fetched_at) VALUES (?, ?, ?)",
                 (artist, json.dumps(tags), datetime.now(timezone.utc).isoformat()),
             )
+
+    # ---- radio plays -------------------------------------------------------
+
+    def record_plays(self, plays: list) -> int:
+        with self._connect() as conn:
+            before = conn.total_changes
+            conn.executemany(
+                "INSERT OR IGNORE INTO radio_plays (station, artist, title, album, release_date, played_at) VALUES (?, ?, ?, ?, ?, ?)",
+                [(p.station, p.artist, p.title, p.album, p.release_date, p.played_at.isoformat()) for p in plays],
+            )
+            return conn.total_changes - before
+
+    def plays_since(self, days: float, stations: Optional[list[str]] = None) -> list[dict]:
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+        with self._connect() as conn:
+            rows = [dict(r) for r in conn.execute("SELECT * FROM radio_plays WHERE played_at >= ?", (cutoff,)).fetchall()]
+        return [r for r in rows if not stations or r["station"] in stations]
+
+    def prune_plays(self, keep_days: int = 60) -> None:
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=keep_days)).isoformat()
+        with self._connect() as conn:
+            conn.execute("DELETE FROM radio_plays WHERE played_at < ?", (cutoff,))
 
     def record_source_health(self, counts: dict[str, int]) -> None:
         now = datetime.now(timezone.utc).isoformat()

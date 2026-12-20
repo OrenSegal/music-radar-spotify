@@ -75,7 +75,34 @@ def set_github_secrets(values: dict[str, str]) -> list[str]:
     return done
 
 
-def run_setup(env_path: Path, client_id: str, client_secret: str, redirect_uri: str, github: bool) -> int:
+def share_repo(topic: str) -> list[str]:
+    """Turn on Pages (built by the workflow), tag the repo so other radars' galleries list it, set PUBLISH_SITE.
+
+    Only for the user's own repo, only when they pass --share. Returns what was done.
+    """
+    if not shutil.which("gh"):
+        return []
+
+    def gh(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["gh", *args], capture_output=True, text=True)
+
+    repo = gh("repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner").stdout.strip()
+    if not repo:
+        return []
+    done = []
+    gh("api", "-X", "POST", f"repos/{repo}/pages", "-f", "build_type=workflow")  # fails harmlessly if already on
+    url = gh("api", f"repos/{repo}/pages", "-q", ".html_url").stdout.strip()
+    if url:
+        done.append(f"Pages at {url}")
+    if gh("repo", "edit", repo, "--add-topic", topic, *(["--homepage", url] if url else [])).returncode == 0:
+        done.append(f"topic {topic}")
+    if gh("variable", "set", "PUBLISH_SITE", "--body", "true").returncode == 0:
+        done.append("PUBLISH_SITE=true")
+    return done
+
+
+def run_setup(env_path: Path, client_id: str, client_secret: str, redirect_uri: str, github: bool,
+              share: bool = False, topic: str = "music-radar-spotify") -> int:
     client_id = client_id or input("Spotify Client ID: ").strip()
     client_secret = client_secret or input("Spotify Client Secret: ").strip()
     if not client_id or not client_secret:
@@ -97,5 +124,9 @@ def run_setup(env_path: Path, client_id: str, client_secret: str, redirect_uri: 
     if github:
         names = set_github_secrets({k: v for k, v in values.items() if k != "SPOTIFY_REDIRECT_URI"})
         print("GitHub secrets set:", ", ".join(names) if names else "none (is gh installed and logged in?)")
+    if share:
+        done = share_repo(topic)
+        print("Sharing:", "; ".join(done) if done else "skipped (is gh installed and logged in?)")
+        print('Mark radars to show on the site with "publish": true in config/my-profile.json.')
     print("Next: music-radar doctor, then music-radar run daily --dry-run")
     return 0

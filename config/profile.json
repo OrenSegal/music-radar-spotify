@@ -141,7 +141,8 @@
     "title": "Music Radar",
     "description": "Playlists built from what independent music outlets are covering, every week.",
     "url": "",
-    "template_url": "https://github.com/OrenSegal/music-radar-spotify"
+    "template_url": "https://github.com/OrenSegal/music-radar-spotify",
+    "topic": "music-radar-spotify"
   },
   "radars": {
     "daily": {
@@ -196,11 +197,219 @@
         ],
         "hour": 0
       }
+    },
+    "radio": {
+      "type": "radio",
+      "name": "On the Radio",
+      "mode": "replace",
+      "lookback_days": 7,
+      "max_tracks": 20,
+      "max_release_age_days": 120,
+      "schedule": {
+        "tz": "UTC",
+        "days": [
+          "wed"
+        ],
+        "hour": 15
+      }
+    },
+    "fresh": {
+      "type": "fresh",
+      "name": "Fresh Off MusicBrainz",
+      "mode": "replace",
+      "lookback_days": 7,
+      "max_tracks": 20,
+      "tags": [
+        "indie",
+        "electronic",
+        "experimental",
+        "jazz",
+        "hip hop",
+        "folk"
+      ],
+      "schedule": {
+        "tz": "UTC",
+        "days": [
+          "sat"
+        ],
+        "hour": 15
+      }
     }
   },
   "control": {
     "_doc": "run_via: 'local' runs radars on this machine; 'github' asks the scheduled workflow to run them, so one place owns the history and playlist ids.",
     "run_via": "local"
   },
-  "bans": []
+  "bans": [],
+  "radio": {
+    "_doc": "Stations polled on every scan. kexp and kcrw keep history; somafm:<channel>, bbc6 and fip show only what's playing now, so they fill up with frequent runs.",
+    "stations": [
+      "kexp",
+      "bbc6",
+      "kcrw"
+    ],
+    "history_days": 7,
+    "poll_every_hours": 0
+  },
+  "signals": {
+    "_doc": "Bonuses for any radar: an artist on the radio lately (per station, up to 3), or similar to an artist you liked (ListenBrainz).",
+    "rotation_weight": 1,
+    "similar_weight": 1.5
+  },
+  "similar": {
+    "enabled": true,
+    "max_seeds": 8
+  },
+  "paths": {
+    "_doc": "Starter bundles per scene: outlets (lanes), stations and ListenBrainz tags. Use with: music-radar new <name> --path <path>, or ask your assistant.",
+    "indie": {
+      "title": "Indie Radar",
+      "lanes": [
+        "indie",
+        "rock"
+      ],
+      "stations": [
+        "kexp",
+        "bbc6"
+      ],
+      "tags": [
+        "indie",
+        "rock",
+        "alternative",
+        "dream pop",
+        "shoegaze",
+        "post-punk"
+      ]
+    },
+    "electronic": {
+      "title": "Electronic Radar",
+      "lanes": [
+        "electronic"
+      ],
+      "stations": [
+        "somafm:beatblender",
+        "somafm:cliqhop",
+        "somafm:lush",
+        "fip"
+      ],
+      "tags": [
+        "electronic",
+        "house",
+        "techno",
+        "ambient",
+        "idm",
+        "jungle",
+        "drum and bass",
+        "dubstep",
+        "electro",
+        "breakbeat"
+      ]
+    },
+    "hiphop": {
+      "title": "Hip-Hop Radar",
+      "lanes": [
+        "hiphop"
+      ],
+      "stations": [
+        "somafm:fluid",
+        "kcrw"
+      ],
+      "tags": [
+        "hip hop",
+        "hip-hop",
+        "rap",
+        "trap",
+        "boom bap"
+      ]
+    },
+    "jazz": {
+      "title": "Jazz Radar",
+      "lanes": [
+        "jazz"
+      ],
+      "stations": [
+        "somafm:sonicuniverse",
+        "fip"
+      ],
+      "tags": [
+        "jazz",
+        "spiritual jazz",
+        "free jazz",
+        "fusion"
+      ]
+    },
+    "experimental": {
+      "title": "Experimental Radar",
+      "lanes": [
+        "experimental"
+      ],
+      "stations": [
+        "somafm:dronezone",
+        "somafm:doomed"
+      ],
+      "tags": [
+        "experimental",
+        "noise",
+        "drone",
+        "avant-garde",
+        "musique concrète"
+      ]
+    },
+    "folk": {
+      "title": "Folk & Americana Radar",
+      "lanes": [
+        "folk",
+        "americana",
+        "country"
+      ],
+      "stations": [
+        "somafm:folkfwd",
+        "somafm:bootliquor"
+      ],
+      "tags": [
+        "folk",
+        "americana",
+        "country",
+        "singer-songwriter",
+        "bluegrass"
+      ]
+    },
+    "metal": {
+      "title": "Heavy Radar",
+      "lanes": [
+        "metal"
+      ],
+      "stations": [
+        "somafm:metal"
+      ],
+      "tags": [
+        "metal",
+        "black metal",
+        "death metal",
+        "doom metal",
+        "hardcore",
+        "sludge"
+      ]
+    },
+    "global": {
+      "title": "Global Radar",
+      "lanes": [],
+      "stations": [
+        "fip",
+        "somafm:suburbsofgoa"
+      ],
+      "tags": [
+        "afrobeat",
+        "afrobeats",
+        "amapiano",
+        "latin",
+        "reggaeton",
+        "cumbia",
+        "highlife",
+        "bossa nova",
+        "k-pop",
+        "world"
+      ]
+    }
+  }
 }

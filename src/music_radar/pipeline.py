@@ -67,6 +67,34 @@ def _build_spotify_client(settings: AppSettings) -> Optional[SpotifyClient]:
     return None
 
 
+def all_stations(profile: dict) -> list[str]:
+    """Stations to poll: the profile's radio list plus any a radar names."""
+    out = list(profile.get("radio", {}).get("stations", []))
+    for r in profile.get("radars", {}).values():
+        out += [s for s in r.get("stations", []) if s not in out]
+    return out
+
+
+def poll_radio(store: StateStore, profile: dict) -> int:
+    from .signals import fetch_plays, window_start
+
+    since = window_start(profile.get("radio", {}).get("history_days", 7))
+    session, total = requests.Session(), 0
+    for st in all_stations(profile):
+        n = store.record_plays(fetch_plays(st, session, since))
+        logger.info("Radio %s: %d new plays", st, n)
+        total += n
+    store.prune_plays()
+    store.record_run("__radio__", total, 0, 0)
+    return total
+
+
+def radio_poll_due(profile: dict, last_runs: dict) -> bool:
+    hours = profile.get("radio", {}).get("poll_every_hours") or 0
+    last = last_runs.get("__radio__")
+    return bool(hours) and (last is None or (datetime.now(timezone.utc) - last).total_seconds() >= hours * 3600 - 300)
+
+
 def scan_and_store(settings: AppSettings, profile: Optional[dict] = None) -> tuple[list[Article], list[Article]]:
     """Fetch all sources, parse metadata, apply exemption rules, and save to SQLite."""
     feeds = load_feeds(settings.feeds_path)
@@ -91,6 +119,7 @@ def scan_and_store(settings: AppSettings, profile: Optional[dict] = None) -> tup
     counts = Counter(a.source_id for a in raw_articles)
     store.record_source_health({f.id: counts.get(f.id, 0) for f in feeds})
     store.prune_old_articles(keep_days=(profile or {}).get("storage", {}).get("keep_article_days", 60))
+    poll_radio(store, profile or {})
     logger.info("Scan complete: %d total, %d kept, %d exempt", len(raw_articles), len(kept), len(exempt))
     return kept, exempt
 
@@ -349,6 +378,101 @@ def _resolve_seed(spotify: SpotifyClient, radar: dict, articles: list[Article]) 
     return picks
 
 
+def _lookback_days(radar: dict) -> float:
+    return radar["lookback_hours"] / 24 if radar.get("lookback_hours") else float(radar.get("lookback_days", 7))
+
+
+def _radio_pool(store: StateStore, radar: dict) -> list[dict]:
+    """Tracks the radar's stations played in the lookback; more plays and more stations score higher."""
+    from .signals import station_label
+
+    groups: dict[tuple[str, str], dict] = {}
+    for p in store.plays_since(_lookback_days(radar), radar.get("stations") or None):
+        g = groups.setdefault((_norm(p["artist"]), _norm(p["title"])), {"artist": p["artist"], "title": p["title"],
+                                                                          "plays": 0, "stations": set()})
+        g["plays"] += 1
+        g["stations"].add(p["station"])
+    pool = sorted(groups.values(), key=lambda g: (len(g["stations"]), g["plays"]), reverse=True)[: radar["candidate_pool"]]
+    return [{"artist": g["artist"], "title": g["title"], "kind": "single", "score": 2.0 * len(g["stations"]) + 0.5 * g["plays"],
+             "sources": [f"radio:{s}" for s in sorted(g["stations"])],
+             "why": [f"played {g['plays']}x on {', '.join(station_label(s) for s in sorted(g['stations']))}"]} for g in pool]
+
+
+def _resolve_pool(spotify: SpotifyClient, pool: list[dict]) -> list[Pick]:
+    picks: list[Pick] = []
+    for c in pool:
+        try:
+            match = spotify.search_release_track(c["artist"], c["title"], prefer_kind=c["kind"])
+        except requests.RequestException:
+            continue
+        if match and _artist_matches(c["artist"], match.artist_names):
+            picks.append(Pick(match, c["score"], c["sources"], list(c["why"])))
+    return picks
+
+
+_LB_KINDS = {"Single": "single", "EP": "ep", "Album": "album"}
+
+
+def _fresh_pool(radar: dict, articles: list[Article]) -> list[dict]:
+    """New releases from ListenBrainz (MusicBrainz data), filtered by the radar's tags; press coverage adds weight."""
+    from .signals import fresh_releases
+
+    want = [t.lower() for t in radar.get("tags", [])]
+    covered: dict[str, set[str]] = {}
+    for a in articles:
+        covered.setdefault(_norm(a.artist), set()).add(a.source_name)
+    pool = []
+    for r in fresh_releases(requests.Session(), max(1, round(_lookback_days(radar)))):
+        kind = _LB_KINDS.get(r.get("release_group_primary_type") or "", "")
+        tags = [t.lower() for t in r.get("release_tags") or []]
+        hits = [t for t in tags if any(w in t for w in want)] if want else tags[:3]
+        if kind not in radar["release_kinds"] or (want and not hits):
+            continue
+        outlets = covered.get(_norm(r["artist_credit_name"]), set())
+        score = 1.0 + 0.5 * len(hits) + 2.0 * len(outlets) + min(2.0, (r.get("listen_count") or 0) / 50)
+        pool.append((score, r, kind, hits, outlets))
+    pool.sort(key=lambda x: x[0], reverse=True)
+    return [{"artist": r["artist_credit_name"], "title": r["release_name"], "kind": kind, "score": score,
+             "sources": ["listenbrainz", *sorted(outlets)],
+             "why": [f"new release tagged {', '.join(hits[:3])}" if hits else "new release on MusicBrainz"]
+             + ([f"covered by {', '.join(sorted(outlets))}"] if outlets else [])}
+            for score, r, kind, hits, outlets in pool[: radar["candidate_pool"]]]
+
+
+def similar_to_liked(store: StateStore, profile: dict, days: int) -> dict[str, str]:
+    """Normalized artist -> the liked artist it resembles, via ListenBrainz similar artists. Cached for 30 days."""
+    from .signals import artist_mbid, similar_artists
+
+    cfg = profile.get("similar", {})
+    if not cfg.get("enabled", True):
+        return {}
+    session, out = requests.Session(), {}
+    for liked in sorted(store.loved_artists(days))[: cfg.get("max_seeds", 8)]:
+        mbid = store.cached_tags(f"mbid:{_norm(liked)}", 365)
+        if mbid is None:
+            found = artist_mbid(session, liked)
+            mbid = [found] if found else []
+            store.cache_tags(f"mbid:{_norm(liked)}", mbid)
+        if not mbid:
+            continue
+        sims = store.cached_tags(f"similar:{mbid[0]}", 30)
+        if sims is None:
+            sims = similar_artists(session, mbid[0])
+            store.cache_tags(f"similar:{mbid[0]}", sims)
+        for s in sims:
+            out.setdefault(_norm(s), liked)
+    for liked in store.loved_artists(days):
+        out.pop(_norm(liked), None)  # already rewarded as a liked artist
+    return out
+
+
+def radio_rotation(store: StateStore, profile: dict, days: float) -> dict[str, set[str]]:
+    out: dict[str, set[str]] = {}
+    for p in store.plays_since(days):
+        out.setdefault(_norm(p["artist"]), set()).add(p["station"])
+    return out
+
+
 def _add_deep_cuts(spotify: SpotifyClient, picks: list[Pick], radar: dict) -> list[Pick]:
     """Pair the top artists of this drop with an older track from their catalog."""
     share = float((radar.get("slots") or {}).get("deep_cuts", 0))
@@ -409,6 +533,8 @@ def select_picks(
     bans: Optional[dict[str, set[str]]] = None,
     source_groups: Optional[dict[str, str]] = None,
     source_outlets: Optional[dict[str, str]] = None,
+    rotation: Optional[dict[str, set[str]]] = None,
+    similar: Optional[dict[str, str]] = None,
 ) -> tuple[list[Pick], list[dict]]:
     """Filters, memory, taste signals, then slot-aware capped selection. Returns (selected, skipped)."""
     norm = _norm
@@ -480,6 +606,14 @@ def select_picks(
                 bonus = round(float(fresh["weight"]) * ((1 - share) if fresh.get("prefer", "new") == "new" else share), 2)
                 if bonus:
                     adjust(bonus, "just out" if fresh.get("prefer", "new") == "new" else "older in the window")
+        sig = profile.get("signals", {})
+        on_air = (rotation or {}).get(primary, set())
+        if on_air and sig.get("rotation_weight") and radar["type"] != "radio":
+            from .signals import station_label
+
+            adjust(sig["rotation_weight"] * min(len(on_air), 3), f"on the radio: {', '.join(station_label(s) for s in sorted(on_air))}")
+        if primary in (similar or {}) and sig.get("similar_weight"):
+            adjust(sig["similar_weight"], f"similar to {similar[primary]}, whom you liked")
         is_anchor = False
         if primary in affinity:
             adjust(aff.get("weight", 1.5), f"matches playlist {affinity[primary]}")
@@ -662,7 +796,7 @@ def run_radar(
 ) -> dict:
     """Run one radar. `decide` (used by 'cli triage') can drop or reorder picks before anything is written."""
     radar = radar_settings(profile, name)
-    is_press = radar["type"] in ("press", "albums", "seed")
+    is_press = radar["type"] in ("press", "albums", "seed", "radio", "fresh")  # radio and fresh scan too: plays, coverage
     if refresh_feeds and is_press:
         scan_and_store(settings, profile)
 
@@ -689,10 +823,15 @@ def run_radar(
         ]
         ranked = rank_weekly_releases(
             articles, source_weights=weights, top_n=radar["candidate_pool"], scoring=profile["scoring"]
-        ) if radar["type"] != "seed" else []
+        ) if radar["type"] not in ("seed", "radio", "fresh") else []
         _artist_buzz(ranked, articles, float(profile["scoring"].get("artist_buzz_weight", 1.5)))
     base = {"radar": name, "type": radar["type"], "articles_considered": len(articles), "learned_source_weights": learned}
+    pool = _radio_pool(store, radar) if radar["type"] == "radio" else _fresh_pool(radar, articles) if radar["type"] == "fresh" else []
 
+    if spotify is None and pool:
+        return {**base, "mode": "offline_preview", "note": "No Spotify credentials: candidates before Spotify matching.",
+                "candidates": [{"artist": c["artist"], "title": c["title"], "score": c["score"], "why": "; ".join(c["why"])}
+                               for c in pool[: radar["max_tracks"]]]}
     if spotify is None:
         return {
             **base,
@@ -712,6 +851,8 @@ def run_radar(
         picks = _resolve_seed(spotify, radar, articles)
     elif radar["type"] == "best_of":
         picks = _resolve_best_of(store, radar, name)
+    elif radar["type"] in ("radio", "fresh"):
+        picks = _resolve_pool(spotify, pool)
     else:
         picks = _resolve_playlists(spotify, radar, profile, learned)
     picks += _add_deep_cuts(spotify, picks, radar)
@@ -727,7 +868,8 @@ def run_radar(
             radar.get("description") or _default_description([f.name for f in feeds], radar, profile.get("site", {}).get("url", "")),
             public=radar["public"],
         )
-        logger.warning("Created playlist %s for radar %r; save it as %s", playlist_id, name, radar.get("playlist_env"))
+        logger.warning("Created playlist %s for radar %r; save it as %s", playlist_id, name,
+                       radar.get("playlist_env") or f'RADAR_PLAYLIST_IDS {{"{name}": "{playlist_id}"}}')
     snapshot = spotify.get_snapshot_id(playlist_id) if playlist_id and not dry_run else ""
     current = spotify.get_playlist_items(playlist_id) if playlist_id else []
     current_ids = {i for i, _ in current}
@@ -781,6 +923,8 @@ def run_radar(
         bans=_merged_bans(store.active_bans(), profile),
         source_groups={f.id: f.group for f in feeds},
         source_outlets={f.id: f.name for f in feeds},
+        rotation=radio_rotation(store, profile, max(_lookback_days(radar), 7)) if profile.get("signals", {}).get("rotation_weight") else None,
+        similar=similar_to_liked(store, profile, learning["window_days"]) if profile.get("signals", {}).get("similar_weight") else None,
     )
     if decide is not None:
         selected = decide(selected, spotify, store)
@@ -856,7 +1000,8 @@ def run_radar(
         try:
             from .site import cover_jpeg
 
-            jpeg = cover_jpeg(radar["name"], f"Updated {datetime.now(timezone.utc):%b %d}")
+            host = (profile.get("site", {}).get("url") or "").split("//")[-1].strip("/")
+            jpeg = cover_jpeg(radar["name"], host or f"Updated {datetime.now(timezone.utc):%b %d}")
             if jpeg:
                 spotify.upload_cover(playlist_id, jpeg)
         except Exception as exc:  # cosmetic; never fail or rerun a radar over it

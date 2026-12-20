@@ -17,7 +17,7 @@ LEGACY_ENV = {
         "name": "ANTICIPATED_PLAYLIST_NAME",
     },
 }
-RADAR_TYPES = ("press", "albums", "playlists", "seed", "best_of")
+RADAR_TYPES = ("press", "albums", "playlists", "seed", "best_of", "radio", "fresh")
 
 
 def deep_merge(base: dict, override: dict) -> dict:

@@ -329,6 +329,26 @@
       "weight": 1,
       "max_items": 50,
       "group": "jazz"
+    },
+    {
+      "id": "stamp_the_wax",
+      "name": "Stamp the Wax",
+      "url": "https://stampthewax.com/feed/",
+      "kind": "rss",
+      "default_category": "music",
+      "weight": 0.8,
+      "max_items": 50,
+      "group": "electronic"
+    },
+    {
+      "id": "five_mag",
+      "name": "5 Mag",
+      "url": "https://5mag.net/feed/",
+      "kind": "rss",
+      "default_category": "music",
+      "weight": 0.8,
+      "max_items": 50,
+      "group": "electronic"
     }
   ]
 }

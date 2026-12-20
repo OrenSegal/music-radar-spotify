@@ -98,6 +98,11 @@ jobs:
             PYTHONPATH=src python -m music_radar.cli run-due "${args[@]}"
           fi
 
+      - name: Configure Pages
+        id: pages
+        if: steps.due.outputs.radars != '' && inputs.dry_run != true && vars.PUBLISH_SITE == 'true'
+        uses: actions/configure-pages@v5
+
       - name: Build public site
         id: site
         if: steps.due.outputs.radars != '' && inputs.dry_run != true && vars.PUBLISH_SITE == 'true'
@@ -106,6 +111,7 @@ jobs:
           SPOTIFY_WEEKLY_PLAYLIST_ID: ${{ secrets.SPOTIFY_WEEKLY_PLAYLIST_ID }}
           SPOTIFY_ANTICIPATED_PLAYLIST_ID: ${{ secrets.SPOTIFY_ANTICIPATED_PLAYLIST_ID }}
           RADAR_PLAYLIST_IDS: ${{ secrets.RADAR_PLAYLIST_IDS }}
+          SITE_URL: ${{ steps.pages.outputs.base_url }}
         run: PYTHONPATH=src python -m music_radar.cli site --out _site
 
       - name: Upload site
