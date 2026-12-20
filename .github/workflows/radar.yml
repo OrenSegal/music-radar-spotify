@@ -102,7 +102,10 @@ jobs:
             failed=0
             fetch=()
             for r in $RADAR; do  # space-separated list allowed; one feed and radio scan serves them all
-              PYTHONPATH=src python -m music_radar.cli run "$r" "${args[@]}" "${fetch[@]}" || failed=1
+              rc=0
+              PYTHONPATH=src python -m music_radar.cli run "$r" "${args[@]}" "${fetch[@]}" || rc=$?
+              [ "$rc" -ne 0 ] && failed=1
+              [ "$rc" -eq 75 ] && { echo "::warning::Spotify rate limit; stopping before $r's successors"; break; }
               fetch=(--no-fetch)
             done
             exit $failed

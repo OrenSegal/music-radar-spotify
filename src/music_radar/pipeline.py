@@ -883,6 +883,8 @@ def run_radar(
     store = StateStore(settings.db_path)
     learning, mem = profile["learning"], profile["memory"]
     spotify = _build_spotify_client(settings)
+    if spotify is not None:
+        spotify.cache = store  # shared Spotify search cache across radars and runs
     newly_liked = 0
     if spotify is not None and not dry_run and learning.get("learn_from_likes"):
         newly_liked = _sync_likes(spotify, store, learning["window_days"])
@@ -943,7 +945,9 @@ def run_radar(
     known_id = store.get_playlist_id(name)
     playlist_id = resolve_playlist_id(radar, name, store)
     created = False
-    if not playlist_id and not dry_run:
+    if not playlist_id and not dry_run and not picks:
+        logger.warning("Radar %r found no candidates; not creating an empty playlist", name)
+    elif not playlist_id and not dry_run:
         created = True
         playlist_id = spotify.ensure_playlist(
             "",
@@ -974,7 +978,8 @@ def run_radar(
                 name, current_ids, mem.get("mass_removal_ratio", 0.8),
                 by="done" if radar.get("removal_means") == "done" else "user",
             )
-        store.set_playlist_id(name, playlist_id)
+        if playlist_id:
+            store.set_playlist_id(name, playlist_id)
 
     fam, genres = profile.get("familiarity", {}), profile.get("genres", {})
     lastfm_key = os.getenv("LASTFM_API_KEY", "").strip()

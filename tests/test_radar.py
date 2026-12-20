@@ -148,6 +148,33 @@ def test_request_retries_429_then_succeeds(monkeypatch):
     assert client._request("POST", "/playlists/x/items", json={"uris": []}) == {"ok": True}
 
 
+def test_persistent_429_stops_the_run_and_cache_saves_lookups(monkeypatch, tmp_path):
+    import pytest
+
+    from music_radar.spotify import SpotifyRateLimited
+    from music_radar.storage import StateStore
+
+    client = SpotifyClient("id", "secret", "refresh")
+    client._access_token = "tok"
+    waits = []
+    monkeypatch.setattr("music_radar.spotify.time.sleep", waits.append)
+
+    class R429:
+        status_code, content, headers, text = 429, b"", {}, ""
+
+    monkeypatch.setattr(client._session, "request", lambda *a, **k: R429())
+    with pytest.raises(SpotifyRateLimited):  # not a RequestException, so per-track handlers can't swallow it
+        client._request("GET", "/search")
+    assert [w for w in waits if w >= 5] == [5, 15, 30, 60]
+
+    client.cache = StateStore(tmp_path / "s.db")
+    calls = []
+    monkeypatch.setattr(client, "_search_release_track", lambda a, t, k: calls.append(a) or None)
+    assert client.search_release_track("Nobody", "Nothing") is None
+    assert client.search_release_track("nobody", "nothing") is None
+    assert calls == ["Nobody"]  # the miss was cached
+
+
 def test_playlist_items_reads_new_and_old_field_names():
     client = SpotifyClient("id", "secret", "refresh")
     client._request = lambda m, p, **k: {  # type: ignore[method-assign]

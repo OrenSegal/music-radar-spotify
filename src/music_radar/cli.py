@@ -222,7 +222,13 @@ def main(argv: list[str] | None = None) -> int:
         if name not in profile["radars"]:
             print(f"Error: unknown radar {name!r}; known: {', '.join(profile['radars'])}", file=sys.stderr)
             return 1
-        result = run_radar(settings, profile, name, dry_run=args.dry_run, refresh_feeds=not args.no_fetch)
+        from .spotify import SpotifyRateLimited
+
+        try:
+            result = run_radar(settings, profile, name, dry_run=args.dry_run, refresh_feeds=not args.no_fetch)
+        except SpotifyRateLimited as exc:
+            print(f"Spotify rate limit: {exc}. Playlist left as it was; try again later.", file=sys.stderr)
+            return 75  # EX_TEMPFAIL: the workflow stops the rest of the batch on this
         _append_summary(args.summary, result)
         _print(result)
         return 0
@@ -236,13 +242,17 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 result = run_radar(settings, profile, name, dry_run=args.dry_run, refresh_feeds=not fetched)
                 # one feed scan serves every press radar in this run; playlists radars don't scan
-                fetched = fetched or radar_settings(profile, name)["type"] in ("press", "albums", "seed", "radio", "fresh")
+                fetched = fetched or radar_settings(profile, name)["type"] in ("press", "albums", "seed", "radio", "fresh", "scene")
                 _append_summary(args.summary, result)
                 _print(result)
             except Exception as exc:  # one broken radar must not block the others
                 logging.exception("Radar %s failed", name)
                 notify(f"Radar {name} failed", f"{type(exc).__name__}: {exc}")
                 failed = True
+                from .spotify import SpotifyRateLimited
+
+                if isinstance(exc, SpotifyRateLimited):
+                    break  # the rest would hit the same limit; their slots stay due for the next tick
         from .pipeline import poll_radio, radio_poll_due
 
         if radio_poll_due(profile, store.last_runs()) and not args.dry_run:

@@ -67,6 +67,16 @@ def test_nts_genre_filters_dont_double_count(tmp_path, profile):  # noqa: F811
     assert pool[0]["why"] == ["played 1x on NTS"]
 
 
+def test_no_empty_playlist_when_nothing_found(env):  # noqa: F811
+    settings, prof, fake = env
+    created = []
+    fake.ensure_playlist = lambda *a, **k: created.append(1) or "new"
+    prof["radars"]["empty"] = {"type": "radio", "name": "Empty", "mode": "replace", "lookback_days": 7, "max_tracks": 5,
+                               "stations": ["kexp"]}
+    run_radar(settings, prof, "empty", refresh_feeds=False)
+    assert created == []
+
+
 def test_scene_radar_from_path(ctl):  # noqa: F811
     ctl.create_radar("electronic", path="electronic")
     r = ctl.profile["radars"]["electronic"]

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
+from dataclasses import asdict
 import urllib.parse
 import zlib
 from typing import Optional
@@ -55,6 +56,15 @@ def exchange_code_for_tokens(client_id: str, client_secret: str, code: str, redi
     return resp.json()
 
 
+MIN_GAP_SECONDS = 0.15
+RATE_LIMIT_BACKOFF = (5, 15, 30, 60)  # Spotify often sends 429 without Retry-After
+
+
+class SpotifyRateLimited(Exception):
+    """Not a RequestException on purpose: per-candidate handlers must not swallow it. The run stops, the playlist
+    stays as it was, and the next scheduled run tries again."""
+
+
 class SpotifyClient:
     def __init__(self, client_id: str, client_secret: str, refresh_token: str, max_retries: int = 4) -> None:
         self.max_retries = max_retries
@@ -87,6 +97,10 @@ class SpotifyClient:
         headers = kwargs.pop("headers", {})
         url = path if path.startswith("http") else f"{API_BASE}{path}"
         for attempt in range(self.max_retries + 1):
+            gap = MIN_GAP_SECONDS - (time.monotonic() - getattr(self, "_last_call", 0.0))
+            if gap > 0:
+                time.sleep(gap)  # pace bursts: Spotify limits per rolling 30 s window
+            self._last_call = time.monotonic()
             headers["Authorization"] = f"Bearer {self._ensure_token()}"
             resp = self._session.request(method, url, headers=headers, timeout=20, **kwargs)
             last = attempt >= self.max_retries
@@ -95,11 +109,14 @@ class SpotifyClient:
                 continue
             # 429 means "not processed", safe to retry any method; 5xx only for reads (a POST may have landed).
             if resp.status_code == 429 and "QUOTA_EXCEEDED" in (getattr(resp, "text", "") or "") and not resp.headers.get("Retry-After"):
-                resp.raise_for_status()  # daily quota: waiting seconds won't help
+                raise SpotifyRateLimited("daily quota exceeded")  # waiting seconds won't help
+            if resp.status_code == 429 and last:
+                raise SpotifyRateLimited(f"still rate limited after {attempt} retries on {path}")
             if not last and (resp.status_code == 429 or (resp.status_code >= 500 and method == "GET")):
-                delay = float(resp.headers.get("Retry-After") or 2**attempt)
+                backoff = RATE_LIMIT_BACKOFF[min(attempt, len(RATE_LIMIT_BACKOFF) - 1)] if resp.status_code == 429 else 2**attempt
+                delay = float(resp.headers.get("Retry-After") or backoff)
                 if delay > 120:
-                    resp.raise_for_status()  # long ban window: fail now instead of stalling the job
+                    raise SpotifyRateLimited(f"Spotify asked to wait {delay:.0f}s")  # fail now instead of stalling the job
                 logger.warning("Spotify %s on %s %s; retrying in %.0fs", resp.status_code, method, path, delay)
                 time.sleep(delay)
                 continue
@@ -226,7 +243,25 @@ class SpotifyClient:
         if len(track_uris) > 100:
             self.add_tracks(playlist_id, track_uris[100:])
 
-    def search_release_track(
+    def search_release_track(self, artist: str, title: str, prefer_kind: str = "unknown") -> Optional[SpotifyMatch]:
+        """Cached front for _search_release_track: radars share candidates, so one lookup serves them all.
+
+        Hits are kept 14 days; misses 2 days (a release may reach Spotify late). self.cache is a StateStore or None.
+        """
+        cache = getattr(self, "cache", None)
+        key = f"sp:{prefer_kind}:{artist.lower()}|{title.lower()}"
+        if cache is not None:
+            hit = cache.cached_tags(key, 14)
+            if hit == []:
+                hit = cache.cached_tags(key, 2)
+            if hit is not None:
+                return SpotifyMatch(**hit[0]) if hit else None
+        match = self._search_release_track(artist, title, prefer_kind)
+        if cache is not None:
+            cache.cache_tags(key, [asdict(match)] if match else [])
+        return match
+
+    def _search_release_track(
         self,
         artist: str,
         title: str,
