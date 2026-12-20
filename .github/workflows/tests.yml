@@ -22,4 +22,4 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: pytest -q
       - name: Profile and schedule load with only the standard library
-        run: PYTHONPATH=src python -I -m music_radar.schedule --db /tmp/ci.db
+        run: PYTHONPATH=src python -S -m music_radar.schedule --db /tmp/ci.db  # -S: no site-packages
