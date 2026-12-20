@@ -55,6 +55,10 @@ def validate_profile(profile: dict) -> None:
             raise ValueError(f"radar {name!r}: mode must be append, replace or rolling")
         if mode == "rolling" and not r.get("max_size"):
             raise ValueError(f"radar {name!r}: rolling mode needs max_size")
+        merged = {**profile.get("radar_defaults", {}), **r}
+        for key in ("max_tracks", "max_per_artist", "max_per_album", "candidate_pool", "max_release_age_days"):
+            if not isinstance(merged.get(key), int) or merged[key] < 1:
+                raise ValueError(f"radar {name!r}: {key} must be a positive integer")
         if not (r.get("lookback_hours") or r.get("lookback_days")):
             raise ValueError(f"radar {name!r}: set lookback_hours or lookback_days")
 

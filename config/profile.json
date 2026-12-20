@@ -45,7 +45,8 @@
     "repeat_track_penalty": 4,
     "repeat_artist_penalty": 1.5,
     "rejected_window_days": 90,
-    "rejected_artist_penalty": 3
+    "rejected_artist_penalty": 3,
+    "mass_removal_ratio": 0.8
   },
   "learning": {
     "enabled": true,
@@ -83,7 +84,8 @@
       "album",
       "ep",
       "unknown"
-    ]
+    ],
+    "max_tracks": 25
   },
   "radars": {
     "daily": {

@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 import os
 import re
+
+import requests
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -105,6 +107,11 @@ def learned_source_multipliers(feedback: dict[str, tuple[int, int]], learning: d
 # ---- candidate resolution --------------------------------------------
 
 
+def _norm(name: str) -> str:
+    # normalize_token strips non-Latin names like "!!!" to "", which would merge them into one bucket
+    return normalize_token(name) or name.strip().lower()
+
+
 def _why(rel: RankedRelease) -> list[str]:
     n = len(rel.unique_sources)
     parts = [f"{n} outlet{'s' if n != 1 else ''}: {', '.join(rel.unique_sources)}"]
@@ -126,7 +133,11 @@ def _rank_anticipated_album_candidates(
 def _resolve_press(spotify: SpotifyClient, ranked: list[RankedRelease]) -> list[Pick]:
     picks: list[Pick] = []
     for rel in ranked:
-        match = spotify.search_release_track(rel.artist, rel.release_title, prefer_kind=rel.release_kind)
+        try:
+            match = spotify.search_release_track(rel.artist, rel.release_title, prefer_kind=rel.release_kind)
+        except requests.RequestException as exc:
+            logger.warning("Spotify lookup failed for %s - %s: %s", rel.artist, rel.release_title, exc)
+            continue
         if match:
             picks.append(Pick(match, rel.score, rel.source_ids, _why(rel)))
     return picks
@@ -137,8 +148,15 @@ def _resolve_albums(spotify: SpotifyClient, ranked: list[RankedRelease], radar: 
     s = profile["scoring"]
     albums: dict[str, tuple[dict, float, list[str], list[str]]] = {}  # id -> (album, press, source_ids, why)
 
+    def safe(fn, *args):
+        try:
+            return fn(*args)
+        except requests.RequestException as exc:
+            logger.warning("Spotify lookup failed (%s): %s", args, exc)
+            return None
+
     for rel in ranked:
-        album = spotify.search_album(rel.artist, rel.release_title)
+        album = safe(spotify.search_album, rel.artist, rel.release_title)
         if not album or album.get("album_type") == "compilation" or not album.get("id"):
             continue
         prev = albums.get(album["id"])
@@ -154,7 +172,7 @@ def _resolve_albums(spotify: SpotifyClient, ranked: list[RankedRelease], radar: 
             user_agent=mb.get("user_agent"),
         )
         for m in mb_albums:
-            album = spotify.search_album(m.artist, m.title)
+            album = safe(spotify.search_album, m.artist, m.title)
             if not album or album.get("album_type") != "album" or not album.get("id"):
                 continue
             tag_note = f"MusicBrainz release ({', '.join(m.tags[:3]) or 'tagged'})"
@@ -172,7 +190,7 @@ def _resolve_albums(spotify: SpotifyClient, ranked: list[RankedRelease], radar: 
 
     picks: list[Pick] = []
     for album, press, sids, why in albums.values():
-        match = spotify.get_most_popular_track_on_album(album)
+        match = safe(spotify.get_most_popular_track_on_album, album)
         if match:
             score = press * s["press_score_multiplier"] + match.popularity * s["popularity_weight"]
             picks.append(Pick(match, score, sids, list(why)))
@@ -188,6 +206,7 @@ def select_picks(
     profile: dict,
     *,
     seen_ids: set[str] = frozenset(),
+    rejected_ids: set[str] = frozenset(),
     recent_ids: set[str] = frozenset(),
     recent_artists: set[str] = frozenset(),
     rejected_artists: set[str] = frozenset(),
@@ -195,7 +214,7 @@ def select_picks(
     bans: Optional[dict[str, set[str]]] = None,
 ) -> tuple[list[Pick], list[dict]]:
     """Apply exclusions, anti-repetition penalties, familiarity, caps. Returns (selected, skipped)."""
-    norm = normalize_token
+    norm = _norm
     bans = bans or {}
     banned_artists = {norm(a) for a in bans.get("artist", set())} | {norm(a) for a in profile["exclude"]["artists"]}
     banned_tracks = bans.get("track", set())
@@ -222,6 +241,8 @@ def select_picks(
             reason = "explicit"
         elif m.track_id in seen_ids:
             reason = "already_added"
+        elif m.track_id in rejected_ids:
+            reason = "you_removed_it"
         if reason:
             skipped.append({"artist": p.artist, "track": m.track_name, "reason": reason})
             continue
@@ -363,21 +384,8 @@ def run_radar(
         }
 
     picks = _resolve_press(spotify, ranked) if radar["type"] == "press" else _resolve_albums(spotify, ranked, radar, profile)
-    mem, fam = profile["memory"], profile.get("familiarity", {})
-    recent_ids, recent_artists = store.recent(name, mem["repeat_window_days"])
-    selected, skipped = select_picks(
-        picks,
-        radar,
-        profile,
-        seen_ids=store.ever_added_ids(name) if radar.get("skip_seen") else set(),
-        recent_ids=recent_ids,
-        recent_artists=recent_artists,
-        rejected_artists=store.user_rejected_artists(mem["rejected_window_days"]),
-        known_artists=spotify.get_known_artists(fam["time_ranges"]) if fam.get("enabled") else set(),
-        bans=store.active_bans(),
-    )
-
-    playlist_id = radar.get("playlist_id") or os.getenv(radar.get("playlist_env", ""), "").strip()
+    known_id = store.get_playlist_id(name)
+    playlist_id = radar.get("playlist_id") or os.getenv(radar.get("playlist_env", ""), "").strip() or known_id
     if not playlist_id and not dry_run:
         playlist_id = spotify.ensure_playlist(
             "",
@@ -388,7 +396,36 @@ def run_radar(
         logger.warning("Created playlist %s for radar %r; save it as %s", playlist_id, name, radar.get("playlist_env"))
     current = spotify.get_playlist_items(playlist_id) if playlist_id else []
     current_ids = {i for i, _ in current}
-    adopt = not store.has_history(name)
+    # A different playlist than last time: the ledger describes the old one, so start over.
+    switched = bool(known_id) and known_id != playlist_id
+    adopt = switched or not store.has_history(name)
+    # Read what the user removed before selecting, so a just-deleted track can't come straight back.
+    mem = profile["memory"]
+    active = store.active_track_ids(name)
+    gone = set() if adopt or not playlist_id else active - current_ids
+    if len(active) >= 5 and len(gone) / len(active) >= mem.get("mass_removal_ratio", 0.8):
+        gone = set()  # playlist was cleared or swapped: not a taste signal
+    if not dry_run:
+        if switched:
+            store.mark_removed(name, active, by="reset")
+        elif not adopt:
+            store.reconcile(name, current_ids, mem.get("mass_removal_ratio", 0.8))
+        store.set_playlist_id(name, playlist_id)
+    mem, fam = profile["memory"], profile.get("familiarity", {})
+    recent_ids, recent_artists = store.recent(name, mem["repeat_window_days"])
+    selected, skipped = select_picks(
+        picks,
+        radar,
+        profile,
+        seen_ids=store.ever_added_ids(name) if radar.get("skip_seen") else set(),
+        rejected_ids=store.rejected_track_ids(mem["rejected_window_days"]) | gone,
+        recent_ids=recent_ids,
+        recent_artists=recent_artists,
+        rejected_artists=store.user_rejected_artists(mem["rejected_window_days"]),
+        known_artists=spotify.get_known_artists(fam["time_ranges"]) if fam.get("enabled") else set(),
+        bans=store.active_bans(),
+    )
+
     plan = plan_playlist(
         radar["mode"],
         current,
@@ -404,7 +441,7 @@ def run_radar(
         "mode": "dry_run" if dry_run else "live",
         "playlist_id": playlist_id,
         "playlist_mode": radar["mode"],
-        "user_removed_since_last_run": len(store.active_track_ids(name) - current_ids) if playlist_id else 0,
+        "user_removed_since_last_run": len(gone),
         "diff": {
             "add": [by_id[i].as_dict() for i in plan["add"] if i in by_id],
             "remove_count": len(plan["remove"]),
@@ -416,7 +453,6 @@ def run_radar(
     if dry_run:
         return result
 
-    store.reconcile(name, current_ids)
     if plan["write"] == "add":
         spotify.add_tracks(playlist_id, plan["uris"])
     elif plan["write"] == "replace":

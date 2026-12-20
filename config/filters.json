@@ -1,5 +1,4 @@
 {
-  "max_release_age_days": 45,
   "min_year_mention_gap": 2,
   "compilation_patterns": [
     "\\bcompilation\\b",

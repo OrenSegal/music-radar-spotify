@@ -96,6 +96,8 @@ PYTHONPATH=src .venv/bin/python -m music_radar.cli scan                       # 
 - `--dry-run` reads the playlist and prints what would be added, how many tracks would go, and how many of your own tracks are kept. It writes nothing to Spotify or the ledger.
 - A run that finds nothing leaves the playlist alone instead of emptying it.
 - On a radar's first run, its existing playlist is adopted, so last week's tracks are not mistaken for your pins.
+- Clearing or swapping a playlist (80% or more of the radar's tracks gone at once) is logged as a reset, not as rejections.
+- A playlist the radar creates is remembered in the database, so a missing secret doesn't create a new one every run.
 - The ledger is written only after Spotify accepts the change, so a failed write is retried on the next run.
 - Spotify calls retry on 429 (honouring `Retry-After`) and on 5xx for reads, and refresh an expired token mid-run.
 
@@ -103,7 +105,7 @@ PYTHONPATH=src .venv/bin/python -m music_radar.cli scan                       # 
 
 Spotify's February 2026 changes are handled: playlist tracks moved from `/tracks` to `/items`, and playlists are created with `POST /me/playlists`. Two removals still affect results on a Personal-tier app:
 
-- `popularity` is gone, so the `anticipated` radar can't pick an album's most-played track. It falls back to the first track. Business-tier apps still get popularity.
+- `popularity` is gone, so the `anticipated` radar can't pick an album's most-played track. It falls back to the first track.
 - `/browse/new-releases` is gone, so `use_spotify_new_releases` returns nothing there.
 
 ## Setup
@@ -127,7 +129,7 @@ Spotify's February 2026 changes are handled: playlist tracks moved from `/tracks
 
 Add these repository secrets: `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `SPOTIFY_REFRESH_TOKEN`, and the `SPOTIFY_*_PLAYLIST_ID` values. To use a profile override, set the repository variable `RADAR_PROFILE_PATH` (for example `config/me.json`) and commit that file.
 
-Scheduled workflows are off on a fresh fork until you enable them under the **Actions** tab. Each workflow commits `data/music_radar.db` back to the repo. That database now holds your bans and the tracks you removed, so keep the repo private if you don't want that public.
+Scheduled workflows are off on a fresh fork until you enable them under the **Actions** tab. The Friday and Monday time gates (Tel Aviv, New York) are still written into those two workflow files; edit them there. Each workflow commits `data/music_radar.db` back to the repo. That database now holds your bans and the tracks you removed, so keep the repo private if you don't want that public.
 
 ## Tests
 

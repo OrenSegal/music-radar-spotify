@@ -99,11 +99,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "run" or args.command in LEGACY_COMMANDS:
         name = args.radar if args.command == "run" else args.command
-        try:
-            _print(run_radar(settings, profile, name, dry_run=args.dry_run, refresh_feeds=not args.no_fetch))
-        except KeyError as exc:
-            print(f"Error: {exc.args[0]}", file=sys.stderr)
+        if name not in profile["radars"]:
+            print(f"Error: unknown radar {name!r}; known: {', '.join(profile['radars'])}", file=sys.stderr)
             return 1
+        _print(run_radar(settings, profile, name, dry_run=args.dry_run, refresh_feeds=not args.no_fetch))
         return 0
 
     if args.command == "radars":

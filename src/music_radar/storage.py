@@ -11,6 +11,10 @@ from typing import Optional
 from .models import Article
 
 
+def _ban_key(kind: str, value: str) -> str:
+    return value.strip().lower() if kind == "artist" else value.strip()  # Spotify ids are case-sensitive
+
+
 class StateStore:
     def __init__(self, db_path: Path) -> None:
         self.db_path = db_path
@@ -72,6 +76,11 @@ class StateStore:
                     removed_at TEXT,
                     removed_by TEXT,
                     PRIMARY KEY (radar, track_id)
+                );
+
+                CREATE TABLE IF NOT EXISTS radar_playlists (
+                    radar TEXT PRIMARY KEY,
+                    playlist_id TEXT NOT NULL
                 );
 
                 CREATE TABLE IF NOT EXISTS bans (
@@ -249,11 +258,34 @@ class StateStore:
                 [(now, by, radar, tid) for tid in track_ids],
             )
 
-    def reconcile(self, radar: str, current_ids: set[str]) -> set[str]:
-        """Tracks we added that are gone from the playlist were removed by the user."""
-        gone = self.active_track_ids(radar) - current_ids
-        self.mark_removed(radar, gone, by="user")
-        return gone
+    def reconcile(self, radar: str, current_ids: set[str], mass_removal_ratio: float = 0.8) -> set[str]:
+        """Tracks we added that are gone from the playlist were removed by the user.
+
+        If nearly everything is gone the playlist was cleared or swapped, which says nothing about
+        taste, so those are logged as 'reset' and don't count as rejections.
+        """
+        active = self.active_track_ids(radar)
+        gone = active - current_ids
+        mass = len(active) >= 5 and len(gone) / len(active) >= mass_removal_ratio
+        self.mark_removed(radar, gone, by="reset" if mass else "user")
+        return set() if mass else gone
+
+    def rejected_track_ids(self, days: int) -> set[str]:
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT track_id FROM radar_tracks WHERE removed_by = 'user' AND removed_at >= ?", (cutoff,)
+            ).fetchall()
+        return {r["track_id"] for r in rows}
+
+    def get_playlist_id(self, radar: str) -> str:
+        with self._connect() as conn:
+            row = conn.execute("SELECT playlist_id FROM radar_playlists WHERE radar = ?", (radar,)).fetchone()
+        return row["playlist_id"] if row else ""
+
+    def set_playlist_id(self, radar: str, playlist_id: str) -> None:
+        with self._connect() as conn:
+            conn.execute("INSERT OR REPLACE INTO radar_playlists (radar, playlist_id) VALUES (?, ?)", (radar, playlist_id))
 
     def recent(self, radar: str, days: int) -> tuple[set[str], set[str]]:
         """(track_ids, artists) this radar added within the window."""
@@ -300,12 +332,12 @@ class StateStore:
         with self._connect() as conn:
             conn.execute(
                 "INSERT OR REPLACE INTO bans (kind, value, until, reason) VALUES (?, ?, ?, ?)",
-                (kind, value.lower(), until, reason),
+                (kind, _ban_key(kind, value), until, reason),
             )
 
     def remove_ban(self, kind: str, value: str) -> bool:
         with self._connect() as conn:
-            return conn.execute("DELETE FROM bans WHERE kind = ? AND value = ?", (kind, value.lower())).rowcount > 0
+            return conn.execute("DELETE FROM bans WHERE kind = ? AND value = ?", (kind, _ban_key(kind, value))).rowcount > 0
 
     def active_bans(self) -> dict[str, set[str]]:
         now = datetime.now(timezone.utc).isoformat()
