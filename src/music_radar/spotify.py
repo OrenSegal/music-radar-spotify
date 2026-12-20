@@ -16,7 +16,16 @@ logger = logging.getLogger(__name__)
 ACCOUNTS_BASE = "https://accounts.spotify.com"
 API_BASE = "https://api.spotify.com/v1"
 # user-top-read / user-library-read are only used when profile "familiarity" is enabled.
-DEFAULT_SCOPES = "playlist-modify-public playlist-modify-private playlist-read-private user-top-read user-library-read"
+DEFAULT_SCOPES = (
+    "playlist-modify-public playlist-modify-private playlist-read-private "
+    "user-top-read user-library-read user-library-modify"
+)
+# Which features need which extra scopes (checked by 'cli doctor').
+FEATURE_SCOPES = {
+    "familiarity": {"user-top-read", "user-library-read"},
+    "learn_from_likes": {"user-library-read"},
+    "triage_like": {"user-library-modify"},
+}
 
 
 def build_auth_url(client_id: str, redirect_uri: str, scopes: str = DEFAULT_SCOPES) -> str:
@@ -51,6 +60,7 @@ class SpotifyClient:
         self.client_secret = client_secret
         self.refresh_token = refresh_token
         self._access_token: Optional[str] = None
+        self.granted_scopes: set[str] = set()
         self._session = requests.Session()
 
     def _ensure_token(self) -> str:
@@ -68,6 +78,7 @@ class SpotifyClient:
         resp.raise_for_status()
         payload = resp.json()
         self._access_token = payload["access_token"]
+        self.granted_scopes = set((payload.get("scope") or "").split())
         return self._access_token
 
     def _request(self, method: str, path: str, **kwargs) -> dict:
@@ -81,13 +92,15 @@ class SpotifyClient:
                 self._access_token = None  # expired mid-run
                 continue
             # 429 means "not processed", safe to retry any method; 5xx only for reads (a POST may have landed).
+            if resp.status_code == 429 and "QUOTA_EXCEEDED" in (getattr(resp, "text", "") or "") and not resp.headers.get("Retry-After"):
+                resp.raise_for_status()  # daily quota: waiting seconds won't help
             if not last and (resp.status_code == 429 or (resp.status_code >= 500 and method == "GET")):
                 delay = float(resp.headers.get("Retry-After") or 2**attempt)
                 logger.warning("Spotify %s on %s %s; retrying in %.0fs", resp.status_code, method, path, delay)
                 time.sleep(min(delay, 60))
                 continue
             resp.raise_for_status()
-            return resp.json() if resp.content else {}
+            return resp.json() if resp.content else {}  # may be a list (e.g. /me/library/contains)
         return {}
 
     def get_current_user_id(self) -> str:
@@ -104,18 +117,38 @@ class SpotifyClient:
         )
         return created["id"]
 
-    def get_playlist_items(self, playlist_id: str) -> list[tuple[str, str]]:
-        """Ordered (track_id, uri) pairs. Uses /items (the /tracks endpoints were removed in Feb 2026)."""
-        out: list[tuple[str, str]] = []
+    def get_playlist_tracks(self, playlist_id: str) -> list[dict]:
+        """Full track objects in order. Uses /items (the /tracks endpoints were removed in Feb 2026)."""
+        out: list[dict] = []
         next_url: Optional[str] = f"/playlists/{playlist_id}/items?limit=50"
         while next_url:
             data = self._request("GET", next_url)
             for entry in data.get("items", []):
-                track = entry.get("item") or entry.get("track")  # new field name, then old
-                if track and track.get("id") and track.get("uri"):
-                    out.append((track["id"], track["uri"]))
+                track = entry.get("item") or entry.get("track")  # 'track' is the deprecated name
+                if track and track.get("id") and track.get("uri") and track.get("type", "track") == "track":
+                    out.append(track)
             next_url = data.get("next")
         return out
+
+    def get_playlist_items(self, playlist_id: str) -> list[tuple[str, str]]:
+        return [(t["id"], t["uri"]) for t in self.get_playlist_tracks(playlist_id)]
+
+    def library_contains(self, uris: list[str]) -> set[str]:
+        """URIs from the list that are in the user's Liked Songs (needs user-library-read)."""
+        liked: set[str] = set()
+        for i in range(0, len(uris), 40):
+            chunk = uris[i : i + 40]
+            flags = self._request("GET", "/me/library/contains", params={"uris": ",".join(chunk)})
+            if isinstance(flags, list):
+                liked.update(u for u, f in zip(chunk, flags) if f)
+        return liked
+
+    def save_to_library(self, uris: list[str]) -> None:
+        for i in range(0, len(uris), 40):
+            self._request("PUT", "/me/library", params={"uris": ",".join(uris[i : i + 40])})
+
+    def update_playlist_details(self, playlist_id: str, description: str) -> None:
+        self._request("PUT", f"/playlists/{playlist_id}", json={"description": description[:300]})
 
     def get_playlist_track_ids(self, playlist_id: str) -> set[str]:
         return {tid for tid, _ in self.get_playlist_items(playlist_id)}
@@ -330,3 +363,21 @@ class SpotifyClient:
             external_url=chosen.get("external_urls", {}).get("spotify", ""),
             explicit=bool(chosen.get("explicit", False)),
         )
+
+
+def match_from_track(t: dict) -> SpotifyMatch:
+    album = t.get("album", {}) or {}
+    return SpotifyMatch(
+        track_id=t["id"],
+        track_uri=t["uri"],
+        track_name=t.get("name", ""),
+        artist_names=[a["name"] for a in t.get("artists", [])],
+        album_id=album.get("id", ""),
+        album_name=album.get("name", ""),
+        album_type=album.get("album_type", "unknown"),
+        release_date=album.get("release_date", ""),
+        release_date_precision=album.get("release_date_precision", "day"),
+        popularity=int(t.get("popularity", 0) or 0),
+        external_url=t.get("external_urls", {}).get("spotify", ""),
+        explicit=bool(t.get("explicit", False)),
+    )

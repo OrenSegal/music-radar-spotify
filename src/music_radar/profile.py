@@ -17,7 +17,7 @@ LEGACY_ENV = {
         "name": "ANTICIPATED_PLAYLIST_NAME",
     },
 }
-RADAR_TYPES = ("press", "albums")
+RADAR_TYPES = ("press", "albums", "playlists")
 
 
 def deep_merge(base: dict, override: dict) -> dict:
@@ -59,7 +59,10 @@ def validate_profile(profile: dict) -> None:
         for key in ("max_tracks", "max_per_artist", "max_per_album", "candidate_pool", "max_release_age_days"):
             if not isinstance(merged.get(key), int) or merged[key] < 1:
                 raise ValueError(f"radar {name!r}: {key} must be a positive integer")
-        if not (r.get("lookback_hours") or r.get("lookback_days")):
+        if r["type"] == "playlists":
+            if not r.get("seed_playlists"):
+                raise ValueError(f"radar {name!r}: playlists radars need seed_playlists")
+        elif not (r.get("lookback_hours") or r.get("lookback_days")):
             raise ValueError(f"radar {name!r}: set lookback_hours or lookback_days")
 
 

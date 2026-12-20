@@ -1,0 +1,71 @@
+"""Profile-driven schedule: decide which radars are due. Standard library only, so CI can run it
+before installing dependencies:  PYTHONPATH=src python -m music_radar.schedule
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from datetime import datetime, timedelta, timezone
+from typing import Optional
+from zoneinfo import ZoneInfo
+
+DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+
+def last_occurrence(schedule: dict, now: datetime) -> Optional[datetime]:
+    """Most recent scheduled moment at or before now (UTC), or None if the schedule is off."""
+    if not schedule or schedule.get("enabled") is False:
+        return None
+    tz = ZoneInfo(schedule.get("tz", "UTC"))
+    days = schedule.get("days", "daily")
+    allowed = set(range(7)) if days == "daily" else {DAYS.index(d.lower()[:3]) for d in days}
+    local_now = now.astimezone(tz)
+    for back in range(8):
+        day = (local_now - timedelta(days=back)).date()
+        if day.weekday() not in allowed:
+            continue
+        at = datetime(day.year, day.month, day.day, int(schedule.get("hour", 0)), int(schedule.get("minute", 0)), tzinfo=tz)
+        if at <= local_now:
+            return at.astimezone(timezone.utc)
+    return None
+
+
+def due_radars(profile: dict, last_runs: dict[str, datetime], now: Optional[datetime] = None) -> list[str]:
+    """A radar is due when its latest slot has passed, it hasn't run since, and the slot is within the grace window.
+
+    The grace window absorbs GitHub's late cron starts and retries a failed run on the next hourly tick.
+    """
+    now = now or datetime.now(timezone.utc)
+    grace = timedelta(hours=profile.get("scheduler", {}).get("grace_hours", 12))
+    due = []
+    for name, radar in profile["radars"].items():
+        occ = last_occurrence(radar.get("schedule") or {}, now)
+        if occ is None or now - occ > grace:
+            continue
+        last = last_runs.get(name)
+        if last is None or last < occ:
+            due.append(name)
+    return due
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    import os
+    from pathlib import Path
+
+    from .profile import load_profile
+    from .storage import StateStore
+
+    root = Path(__file__).resolve().parents[2]
+    p = argparse.ArgumentParser(description="Print radars that are due now, space-separated.")
+    p.add_argument("--profile", default=os.getenv("PROFILE_DEFAULTS_PATH", str(root / "config" / "profile.json")))
+    p.add_argument("--override", default=os.getenv("RADAR_PROFILE_PATH", ""))
+    p.add_argument("--db", default=os.getenv("STATE_DB_PATH", str(root / "data" / "music_radar.db")))
+    args = p.parse_args(argv)
+    profile = load_profile(Path(args.profile), Path(args.override) if args.override else None)
+    print(" ".join(due_radars(profile, StateStore(Path(args.db)).last_runs())))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

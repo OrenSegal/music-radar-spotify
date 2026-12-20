@@ -46,7 +46,8 @@
     "repeat_artist_penalty": 1.5,
     "rejected_window_days": 90,
     "rejected_artist_penalty": 3,
-    "mass_removal_ratio": 0.8
+    "mass_removal_ratio": 0.8,
+    "loved_artist_bonus": 2
   },
   "learning": {
     "enabled": true,
@@ -54,7 +55,9 @@
     "min_samples": 5,
     "rate": 0.5,
     "min_multiplier": 0.5,
-    "max_multiplier": 1.5
+    "max_multiplier": 1.5,
+    "learn_from_likes": true,
+    "like_bonus": 1
   },
   "familiarity": {
     "_doc": "Comfort vs discovery. Needs the user-top-read scope (re-run auth-url/exchange-code). Negative weight = favour artists you don't already play; positive = anchor on familiar ones.",
@@ -85,7 +88,30 @@
       "ep",
       "unknown"
     ],
-    "max_tracks": 25
+    "max_tracks": 25,
+    "slots": {
+      "_doc": "Fractions of max_tracks reserved for anchors (familiar or affinity artists) and wildcards (picked up by a single outlet).",
+      "anchors": 0,
+      "wildcards": 0
+    },
+    "update_description": false
+  },
+  "scheduler": {
+    "_doc": "The hourly workflow runs each radar whose schedule slot has passed and that hasn't run since. grace_hours covers late cron starts and retries a failed run.",
+    "grace_hours": 12
+  },
+  "affinity": {
+    "_doc": "Playlists whose artists you trust (yours, a friend's public mix, an editorial list). Their artists get `weight` and count as anchors; tracks featuring them as a collaborator get `collaborator_weight`. Collaborators of your known artists (familiarity) count too.",
+    "playlists": [],
+    "weight": 1.5,
+    "collaborator_weight": 1
+  },
+  "genres": {
+    "_doc": "Needs LASTFM_API_KEY. Tags are Last.fm artist tags, cached for cache_days.",
+    "boost": {},
+    "block": [],
+    "min_tag_count": 10,
+    "cache_days": 30
   },
   "radars": {
     "daily": {
@@ -96,7 +122,12 @@
       "lookback_hours": 36,
       "max_tracks": 40,
       "max_per_artist": 2,
-      "skip_seen": true
+      "skip_seen": true,
+      "schedule": {
+        "tz": "UTC",
+        "days": "daily",
+        "hour": 14
+      }
     },
     "weekly": {
       "type": "press",
@@ -104,7 +135,15 @@
       "playlist_env": "SPOTIFY_WEEKLY_PLAYLIST_ID",
       "lookback_days": 7,
       "max_tracks": 25,
-      "max_release_age_days": 60
+      "max_release_age_days": 60,
+      "schedule": {
+        "tz": "America/New_York",
+        "days": [
+          "mon"
+        ],
+        "hour": 9
+      },
+      "avoid_radars": []
     },
     "anticipated": {
       "type": "albums",
@@ -119,7 +158,14 @@
         "unknown"
       ],
       "use_musicbrainz": true,
-      "use_spotify_new_releases": true
+      "use_spotify_new_releases": true,
+      "schedule": {
+        "tz": "Asia/Jerusalem",
+        "days": [
+          "fri"
+        ],
+        "hour": 0
+      }
     }
   }
 }

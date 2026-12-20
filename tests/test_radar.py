@@ -119,7 +119,7 @@ def test_ledger_reconcile_learning_and_bans(tmp_path: Path):
     assert len(removed) == 6
     assert store.user_rejected_artists(30) == {"meh"}
     fb = store.source_feedback(30)
-    assert fb == {"good_src": (6, 0), "bad_src": (0, 6)}
+    assert fb == {"good_src": (6, 0, 0), "bad_src": (0, 6, 0)}
     learned = learned_source_multipliers(fb, {"enabled": True, "min_samples": 5, "rate": 0.5, "min_multiplier": 0.5, "max_multiplier": 1.5})
     assert learned["good_src"] > 1.0 > learned["bad_src"]
     store.add_ban("artist", "Some Band", days=30)

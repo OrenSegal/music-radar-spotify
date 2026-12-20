@@ -9,8 +9,11 @@ import logging
 import sys
 
 from .config import load_settings
-from .pipeline import learned_source_multipliers, run_radar, scan_and_store
+from .digest import build_digest, digest_markdown
+from .doctor import run_doctor
+from .pipeline import Pick, learned_source_multipliers, run_radar, scan_and_store, summary_markdown
 from .profile import load_profile, radar_settings
+from .schedule import due_radars
 from .spotify import build_auth_url, exchange_code_for_tokens
 from .storage import StateStore
 
@@ -19,6 +22,46 @@ LEGACY_COMMANDS = ("daily", "weekly", "anticipated")
 
 def _print(obj) -> None:
     print(json.dumps(obj, indent=2, ensure_ascii=False, default=str))
+
+
+def _triage_decider(ban_days: int):
+    def decide(picks: list[Pick], spotify, store) -> list[Pick]:
+        if not sys.stdin.isatty():
+            raise SystemExit("triage needs an interactive terminal")
+        print("Enter=keep  s=skip (never suggest again)  b=ban artist  l=like + keep  o=show link  q=keep the rest")
+        kept: list[Pick] = []
+        liked: list[str] = []
+        for i, p in enumerate(picks):
+            while True:
+                ans = input(f"[{i + 1}/{len(picks)}] {p.artist} - {p.match.track_name}  ({'; '.join(p.why)}) > ").strip().lower()
+                if ans != "o":
+                    break
+                print("   ", p.match.external_url or "(no link)")
+            if ans == "q":
+                kept += picks[i:]
+                break
+            if ans == "s":
+                store.add_ban("track", p.match.track_id, days=None, reason="triage skip")
+            elif ans == "b":
+                store.add_ban("artist", p.artist, days=ban_days, reason="triage")
+            else:
+                if ans == "l":
+                    liked.append(p.match.track_uri)
+                kept.append(p)
+        if liked:
+            try:
+                spotify.save_to_library(liked)
+            except Exception as exc:  # missing user-library-modify scope shouldn't lose the triage
+                print(f"Couldn't save likes ({exc}); re-run auth-url to grant user-library-modify.", file=sys.stderr)
+        return kept
+
+    return decide
+
+
+def _append_summary(path: str | None, result: dict) -> None:
+    if path:
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(summary_markdown(result) + "\n")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -31,6 +74,7 @@ def main(argv: list[str] | None = None) -> int:
     def add_run_flags(p: argparse.ArgumentParser) -> None:
         p.add_argument("--dry-run", action="store_true", help="Show the playlist diff without writing anything")
         p.add_argument("--no-fetch", action="store_true", help="Use cached SQLite articles without re-fetching")
+        p.add_argument("--summary", default=None, help="Append a markdown summary to this file (e.g. $GITHUB_STEP_SUMMARY)")
 
     p_run = sub.add_parser("run", help="Run any radar defined in the profile")
     p_run.add_argument("radar", help="Radar name (see 'radars')")
@@ -38,6 +82,16 @@ def main(argv: list[str] | None = None) -> int:
     for name in LEGACY_COMMANDS:
         add_run_flags(sub.add_parser(name, help=f"Shortcut for 'run {name}'"))
 
+    p_due = sub.add_parser("run-due", help="Run every radar whose schedule slot is due (used by the hourly workflow)")
+    add_run_flags(p_due)
+    p_tri = sub.add_parser("triage", help="Review a radar's picks one by one before anything is written")
+    p_tri.add_argument("radar")
+    p_tri.add_argument("--no-fetch", action="store_true")
+    p_dig = sub.add_parser("digest", help="Taste report: what the radars added, what you kept, liked and removed")
+    p_dig.add_argument("--days", type=int, default=30)
+    p_dig.add_argument("--json", action="store_true")
+    p_doc = sub.add_parser("doctor", help="Check profile, feeds, Spotify auth and scopes, playlists, schedule")
+    p_doc.add_argument("--offline", action="store_true", help="Skip network checks")
     sub.add_parser("radars", help="List radars in the merged profile")
     sub.add_parser("profile", help="Print the merged Radar Profile (save it as a preset)")
     sub.add_parser("insights", help="Show learned source weights, bans and recent rejections")
@@ -102,8 +156,48 @@ def main(argv: list[str] | None = None) -> int:
         if name not in profile["radars"]:
             print(f"Error: unknown radar {name!r}; known: {', '.join(profile['radars'])}", file=sys.stderr)
             return 1
-        _print(run_radar(settings, profile, name, dry_run=args.dry_run, refresh_feeds=not args.no_fetch))
+        result = run_radar(settings, profile, name, dry_run=args.dry_run, refresh_feeds=not args.no_fetch)
+        _append_summary(args.summary, result)
+        _print(result)
         return 0
+
+    if args.command == "run-due":
+        due = due_radars(profile, store.last_runs())
+        print(f"Due: {', '.join(due) or 'nothing'}", file=sys.stderr)
+        failed = False
+        fetched = args.no_fetch
+        for name in due:
+            try:
+                result = run_radar(settings, profile, name, dry_run=args.dry_run, refresh_feeds=not fetched)
+                fetched = True  # one feed scan serves every radar in this run
+                _append_summary(args.summary, result)
+                _print(result)
+            except Exception:  # one broken radar must not block the others
+                logging.exception("Radar %s failed", name)
+                failed = True
+        return 1 if failed else 0
+
+    if args.command == "triage":
+        if args.radar not in profile["radars"]:
+            print(f"Error: unknown radar {args.radar!r}", file=sys.stderr)
+            return 1
+        decide = _triage_decider(profile["memory"].get("triage_ban_days", 30))
+        _print(run_radar(settings, profile, args.radar, refresh_feeds=not args.no_fetch, decide=decide))
+        return 0
+
+    if args.command == "digest":
+        d = build_digest(store, profile, args.days)
+        if args.json:
+            _print(d)
+        else:
+            print(digest_markdown(d))
+        return 0
+
+    if args.command == "doctor":
+        checks = run_doctor(settings, profile, store, offline=args.offline)
+        for c in checks:
+            print(f"[{c['status']:5}] {c['check']}: {c['detail']}")
+        return 1 if any(c["status"] == "error" for c in checks) else 0
 
     if args.command == "radars":
         _print(

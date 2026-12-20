@@ -75,7 +75,28 @@ class StateStore:
                     added_at TEXT NOT NULL,
                     removed_at TEXT,
                     removed_by TEXT,
+                    loved INTEGER DEFAULT 0,
                     PRIMARY KEY (radar, track_id)
+                );
+
+                CREATE TABLE IF NOT EXISTS radar_runs (
+                    radar TEXT NOT NULL,
+                    ran_at TEXT NOT NULL,
+                    added INTEGER DEFAULT 0,
+                    removed INTEGER DEFAULT 0,
+                    user_removed INTEGER DEFAULT 0
+                );
+
+                CREATE TABLE IF NOT EXISTS artist_tags (
+                    artist TEXT PRIMARY KEY,
+                    tags_json TEXT NOT NULL,
+                    fetched_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS source_health (
+                    source_id TEXT NOT NULL,
+                    ran_at TEXT NOT NULL,
+                    items INTEGER NOT NULL
                 );
 
                 CREATE TABLE IF NOT EXISTS radar_playlists (
@@ -92,6 +113,10 @@ class StateStore:
                 );
                 """
             )
+            # Forward-only migrations for databases created by older versions.
+            cols = {r["name"] for r in conn.execute("PRAGMA table_info(radar_tracks)")}
+            if "loved" not in cols:
+                conn.execute("ALTER TABLE radar_tracks ADD COLUMN loved INTEGER DEFAULT 0")
 
     def upsert_articles(self, articles: list[Article]) -> int:
         now = datetime.now(timezone.utc).isoformat()
@@ -304,19 +329,101 @@ class StateStore:
             ).fetchall()
         return {r["artist"].lower() for r in rows if r["artist"]}
 
-    def source_feedback(self, days: int) -> dict[str, tuple[int, int]]:
-        """source_id -> (kept, rejected) over tracks added within the window."""
+    def source_feedback(self, days: int) -> dict[str, tuple[int, int, int]]:
+        """source_id -> (kept, rejected, loved) over tracks added within the window. Resets don't count."""
         cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT source_ids_json, removed_by FROM radar_tracks WHERE added_at >= ?", (cutoff,)
+                "SELECT source_ids_json, removed_by, loved FROM radar_tracks "
+                "WHERE added_at >= ? AND COALESCE(removed_by, '') != 'reset'",
+                (cutoff,),
             ).fetchall()
         out: dict[str, list[int]] = {}
         for r in rows:
             for sid in json.loads(r["source_ids_json"] or "[]"):
-                kept_rej = out.setdefault(sid, [0, 0])
-                kept_rej[1 if r["removed_by"] == "user" else 0] += 1
-        return {k: (v[0], v[1]) for k, v in out.items()}
+                c = out.setdefault(sid, [0, 0, 0])
+                c[1 if r["removed_by"] == "user" else 0] += 1
+                c[2] += 1 if r["loved"] else 0
+        return {k: (v[0], v[1], v[2]) for k, v in out.items()}
+
+    def recent_ledger(self, days: int) -> list[dict]:
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT radar, track_id, track_uri, loved FROM radar_tracks WHERE added_at >= ? AND track_uri != ''",
+                (cutoff,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def mark_loved(self, track_ids: set[str]) -> None:
+        if not track_ids:
+            return
+        with self._connect() as conn:
+            conn.executemany("UPDATE radar_tracks SET loved = 1 WHERE track_id = ?", [(t,) for t in track_ids])
+
+    def loved_artists(self, days: int) -> set[str]:
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT artist FROM radar_tracks WHERE loved = 1 AND added_at >= ?", (cutoff,)
+            ).fetchall()
+        return {r["artist"].lower() for r in rows if r["artist"]}
+
+    # ---- runs, tags, feed health -------------------------------------
+
+    def record_run(self, radar: str, added: int, removed: int, user_removed: int) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO radar_runs (radar, ran_at, added, removed, user_removed) VALUES (?, ?, ?, ?, ?)",
+                (radar, datetime.now(timezone.utc).isoformat(), added, removed, user_removed),
+            )
+
+    def last_runs(self) -> dict[str, datetime]:
+        with self._connect() as conn:
+            rows = conn.execute("SELECT radar, MAX(ran_at) AS last FROM radar_runs GROUP BY radar").fetchall()
+        return {r["radar"]: datetime.fromisoformat(r["last"]) for r in rows}
+
+    def runs_since(self, days: int) -> list[dict]:
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+        with self._connect() as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT * FROM radar_runs WHERE ran_at >= ? ORDER BY ran_at", (cutoff,)
+            ).fetchall()]
+
+    def cached_tags(self, artist: str, max_age_days: int) -> Optional[list[str]]:
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=max_age_days)).isoformat()
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT tags_json FROM artist_tags WHERE artist = ? AND fetched_at >= ?", (artist, cutoff)
+            ).fetchone()
+        return json.loads(row["tags_json"]) if row else None
+
+    def cache_tags(self, artist: str, tags: list[str]) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO artist_tags (artist, tags_json, fetched_at) VALUES (?, ?, ?)",
+                (artist, json.dumps(tags), datetime.now(timezone.utc).isoformat()),
+            )
+
+    def record_source_health(self, counts: dict[str, int]) -> None:
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            conn.executemany(
+                "INSERT INTO source_health (source_id, ran_at, items) VALUES (?, ?, ?)",
+                [(sid, now, n) for sid, n in counts.items()],
+            )
+            conn.execute("DELETE FROM source_health WHERE ran_at < ?", ((datetime.now(timezone.utc) - timedelta(days=30)).isoformat(),))
+
+    def dead_sources(self, last_n: int = 3) -> list[str]:
+        """Sources that returned zero items in each of their last N scans."""
+        with self._connect() as conn:
+            rows = conn.execute("SELECT source_id, items FROM source_health ORDER BY ran_at DESC").fetchall()
+        recent: dict[str, list[int]] = {}
+        for r in rows:
+            lst = recent.setdefault(r["source_id"], [])
+            if len(lst) < last_n:
+                lst.append(r["items"])
+        return sorted(s for s, v in recent.items() if len(v) == last_n and not any(v))
 
     def export_rows(self, radar: Optional[str] = None) -> list[dict]:
         q, args = "SELECT * FROM radar_tracks", ()

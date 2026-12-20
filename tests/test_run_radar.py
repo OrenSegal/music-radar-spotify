@@ -18,11 +18,19 @@ class FakeSpotify:
     def __init__(self):
         self.playlist: list[tuple[str, str]] = [("old", "u:old")]  # last week's drop, made before the ledger existed
         self.created = 0
+        self.liked: set[str] = set()
+        self.seeds: dict[str, list[dict]] = {}
 
     def search_release_track(self, artist, title, prefer_kind="unknown"):
         tid = artist.lower()
         return SpotifyMatch(tid, f"u:{tid}", title, [artist], f"al-{tid}", title, "album",
                             date.today().isoformat(), "day")
+
+    def library_contains(self, uris):
+        return {u for u in uris if u in self.liked}
+
+    def get_playlist_tracks(self, playlist_id):
+        return self.seeds.get(playlist_id, [])
 
     def get_known_artists(self, time_ranges):
         return set()
