@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import http.server
+import re
 import shutil
 import subprocess
 import threading
@@ -64,14 +65,25 @@ def wait_for_code(redirect_uri: str, timeout: int = 300) -> Optional[str]:
     return box.get("code")
 
 
+def origin_repo() -> str:
+    """owner/name of the origin remote. gh's own default can point at an upstream (even a deleted one)."""
+    url = subprocess.run(["git", "remote", "get-url", "origin"], capture_output=True, text=True).stdout.strip()
+    m = re.search(r"github\.com[:/]([^/]+/[^/]+?)(?:\.git)?$", url)
+    return m.group(1) if m else ""
+
+
 def set_github_secrets(values: dict[str, str]) -> list[str]:
     """Set repo secrets with gh, passing values on stdin so they never appear in argv. Returns names set."""
-    if not shutil.which("gh"):
+    repo = origin_repo()
+    if not shutil.which("gh") or not repo:
         return []
     done = []
     for name, value in values.items():
-        if value and subprocess.run(["gh", "secret", "set", name], input=value, text=True, capture_output=True).returncode == 0:
+        res = subprocess.run(["gh", "secret", "set", name, "-R", repo], input=value, text=True, capture_output=True)
+        if value and res.returncode == 0:
             done.append(name)
+        elif value:
+            print(f"Couldn't set {name} on {repo}: {res.stderr.strip()}")
     return done
 
 
@@ -86,7 +98,7 @@ def share_repo(topic: str) -> list[str]:
     def gh(*args: str) -> subprocess.CompletedProcess:
         return subprocess.run(["gh", *args], capture_output=True, text=True)
 
-    repo = gh("repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner").stdout.strip()
+    repo = origin_repo()
     if not repo:
         return []
     done = []
@@ -96,9 +108,21 @@ def share_repo(topic: str) -> list[str]:
         done.append(f"Pages at {url}")
     if gh("repo", "edit", repo, "--add-topic", topic, *(["--homepage", url] if url else [])).returncode == 0:
         done.append(f"topic {topic}")
-    if gh("variable", "set", "PUBLISH_SITE", "--body", "true").returncode == 0:
+    if gh("variable", "set", "PUBLISH_SITE", "--body", "true", "-R", repo).returncode == 0:
         done.append("PUBLISH_SITE=true")
     return done
+
+
+def push_secrets(settings) -> int:
+    """Upload credentials already saved locally (no new Spotify login)."""
+    values = {"SPOTIFY_CLIENT_ID": settings.spotify_client_id, "SPOTIFY_CLIENT_SECRET": settings.spotify_client_secret,
+              "SPOTIFY_REFRESH_TOKEN": settings.spotify_refresh_token}
+    if not all(values.values()):
+        print("No saved credentials; run music-radar setup first.")
+        return 1
+    names = set_github_secrets(values)
+    print(f"GitHub secrets set on {origin_repo()}:", ", ".join(names) if names else "none")
+    return 0 if len(names) == 3 else 1
 
 
 def run_setup(env_path: Path, client_id: str, client_secret: str, redirect_uri: str, github: bool,

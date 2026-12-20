@@ -119,6 +119,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p_setup = sub.add_parser("setup", help="Guided setup: Spotify login, .env, optional GitHub secrets")
     p_setup.add_argument("--github", action="store_true", help="Also store the credentials as GitHub Actions secrets (gh)")
+    p_setup.add_argument("--secrets-only", action="store_true", help="Upload saved credentials to GitHub without logging in again")
     p_setup.add_argument("--share", action="store_true", help="Also turn on the public site and list it in other radars' galleries")
     p_new = sub.add_parser("new", help="Add a radar, e.g. new techno --path electronic --kind radio")
     p_new.add_argument("name")
@@ -175,7 +176,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "setup":
         from .config import ROOT_DIR
-        from .setup_wizard import run_setup
+        from .setup_wizard import push_secrets, run_setup
+
+        if args.secrets_only:
+            return push_secrets(settings)
 
         return run_setup(ROOT_DIR / ".env", settings.spotify_client_id, settings.spotify_client_secret,
                          settings.spotify_redirect_uri, args.github or args.share, args.share,
