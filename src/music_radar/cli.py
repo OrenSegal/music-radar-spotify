@@ -269,8 +269,8 @@ def main(argv: list[str] | None = None) -> int:
         last = store.last_runs().get("__digest__")
         if occ and (last is None or last < occ) and not args.dry_run:
             text = digest_markdown(build_digest(store, profile, dig.get("days", 7)))
-            if notify(f"Radar digest, last {dig.get('days', 7)} days", text):
-                store.record_run("__digest__", 0, 0, 0)
+            notify(f"Radar digest, last {dig.get('days', 7)} days", text)
+            store.record_run("__digest__", 0, 0, 0)  # also with no channel set up, or it would be due every hour
             _append_summary_text(args.summary, text)
         return 1 if failed else 0
 

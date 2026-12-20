@@ -55,10 +55,10 @@ def effective_due(profile: dict, store) -> list[str]:
     due = due_radars(profile, last_runs)
     now = datetime.now(timezone.utc)
     refill_after = timedelta(hours=(profile.get("scheduler") or {}).get("refill_empty_hours", 12))
-    for name in profile.get("radars", {}):
-        # Self-healing: a radar whose playlist ended up empty (a failed or rate-limited run) retries before its next slot.
-        if name not in due and name in last_runs and now - last_runs[name] >= refill_after and not store.active_track_ids(name):
-            due.append(name)
+    refills = [n for n in profile.get("radars", {})
+               # Self-healing: a radar whose playlist ended up empty (failed or rate-limited run) retries before its slot.
+               if n not in due and n in last_runs and now - last_runs[n] >= refill_after and not store.active_track_ids(n)]
+    due = refills + due  # refills first, so a radar of radars due in the same tick sees them filled
     cooldown = store.cooldown_until()
     if cooldown:
         print(f"Spotify cooldown until {cooldown.isoformat()}; skipping radars: {' '.join(due) or 'none'}", file=sys.stderr)
