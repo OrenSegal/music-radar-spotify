@@ -49,6 +49,23 @@ def due_radars(profile: dict, last_runs: dict[str, datetime], now: Optional[date
     return due
 
 
+def effective_due(profile: dict, store) -> list[str]:
+    """Scheduled slots, plus radars left empty by a failed run, minus everything while Spotify has us on cooldown."""
+    last_runs = store.last_runs()
+    due = due_radars(profile, last_runs)
+    now = datetime.now(timezone.utc)
+    refill_after = timedelta(hours=(profile.get("scheduler") or {}).get("refill_empty_hours", 12))
+    for name in profile.get("radars", {}):
+        # Self-healing: a radar whose playlist ended up empty (a failed or rate-limited run) retries before its next slot.
+        if name not in due and name in last_runs and now - last_runs[name] >= refill_after and not store.active_track_ids(name):
+            due.append(name)
+    cooldown = store.cooldown_until()
+    if cooldown:
+        print(f"Spotify cooldown until {cooldown.isoformat()}; skipping radars: {' '.join(due) or 'none'}", file=sys.stderr)
+        return []
+    return due
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     import os
     from pathlib import Path
@@ -63,8 +80,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     p.add_argument("--db", default=os.getenv("STATE_DB_PATH", str(root / "data" / "music_radar.db")))
     args = p.parse_args(argv)
     profile = load_profile(Path(args.profile), Path(args.override) if args.override else None)
-    last_runs = StateStore(Path(args.db)).last_runs()
-    due = due_radars(profile, last_runs)
+    store = StateStore(Path(args.db))
+    last_runs = store.last_runs()
+    due = effective_due(profile, store)
     occ = last_occurrence((profile.get("digest") or {}).get("schedule") or {}, datetime.now(timezone.utc))
     if occ and (last_runs.get("__digest__") is None or last_runs["__digest__"] < occ):
         due.append("__digest__")  # run-due sends it

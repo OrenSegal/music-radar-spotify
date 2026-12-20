@@ -425,6 +425,18 @@ class StateStore:
                 (artist, json.dumps(tags), datetime.now(timezone.utc).isoformat()),
             )
 
+    # ---- Spotify cooldown after a rate limit ----------------------------------
+
+    def set_cooldown(self, seconds: float) -> str:
+        until = (datetime.now(timezone.utc) + timedelta(seconds=seconds)).isoformat()
+        self.cache_tags("spotify:cooldown", [until])
+        return until
+
+    def cooldown_until(self) -> Optional[datetime]:
+        hit = self.cached_tags("spotify:cooldown", 3)
+        until = datetime.fromisoformat(hit[0]) if hit else None
+        return until if until and until > datetime.now(timezone.utc) else None
+
     # ---- radio plays -------------------------------------------------------
 
     def record_plays(self, plays: list) -> int:

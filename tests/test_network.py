@@ -77,6 +77,21 @@ def test_no_empty_playlist_when_nothing_found(env):  # noqa: F811
     assert created == []
 
 
+def test_cooldown_and_refill(tmp_path, profile):  # noqa: F811
+    from datetime import timedelta
+
+    from music_radar.schedule import effective_due
+
+    store = StateStore(tmp_path / "s.db")
+    profile["radars"] = {"empty": {"type": "radio", "name": "E", "schedule": {"tz": "UTC", "days": ["mon"], "hour": 0}}}
+    with store._connect() as conn:  # last ran 13 h ago and left nothing on the playlist
+        conn.execute("INSERT INTO radar_runs (radar, ran_at, added, removed, user_removed) VALUES (?, ?, 0, 0, 0)",
+                     ("empty", (datetime.now(timezone.utc) - timedelta(hours=13)).isoformat()))
+    assert "empty" in effective_due(profile, store)
+    store.set_cooldown(3600)
+    assert effective_due(profile, store) == []
+
+
 def test_scene_radar_from_path(ctl):  # noqa: F811
     ctl.create_radar("electronic", path="electronic")
     r = ctl.profile["radars"]["electronic"]

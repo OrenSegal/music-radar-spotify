@@ -227,14 +227,17 @@ def main(argv: list[str] | None = None) -> int:
         try:
             result = run_radar(settings, profile, name, dry_run=args.dry_run, refresh_feeds=not args.no_fetch)
         except SpotifyRateLimited as exc:
-            print(f"Spotify rate limit: {exc}. Playlist left as it was; try again later.", file=sys.stderr)
+            until = store.set_cooldown(exc.retry_after or 600)
+            print(f"Spotify rate limit: {exc}. Playlist left as it was; scheduled runs resume after {until}.", file=sys.stderr)
             return 75  # EX_TEMPFAIL: the workflow stops the rest of the batch on this
         _append_summary(args.summary, result)
         _print(result)
         return 0
 
     if args.command == "run-due":
-        due = due_radars(profile, store.last_runs())
+        from .schedule import effective_due
+
+        due = effective_due(profile, store)
         print(f"Due: {', '.join(due) or 'nothing'}", file=sys.stderr)
         failed = False
         fetched = args.no_fetch
@@ -252,6 +255,7 @@ def main(argv: list[str] | None = None) -> int:
                 from .spotify import SpotifyRateLimited
 
                 if isinstance(exc, SpotifyRateLimited):
+                    store.set_cooldown(exc.retry_after or 600)
                     break  # the rest would hit the same limit; their slots stay due for the next tick
         from .pipeline import poll_radio, radio_poll_due
 

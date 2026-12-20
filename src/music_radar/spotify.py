@@ -62,7 +62,11 @@ RATE_LIMIT_BACKOFF = (5, 15, 30, 60)  # Spotify often sends 429 without Retry-Af
 
 class SpotifyRateLimited(Exception):
     """Not a RequestException on purpose: per-candidate handlers must not swallow it. The run stops, the playlist
-    stays as it was, and the next scheduled run tries again."""
+    stays as it was, and the scheduler waits out retry_after seconds before trying again."""
+
+    def __init__(self, message: str, retry_after: float = 0.0):
+        super().__init__(message)
+        self.retry_after = retry_after
 
 
 class SpotifyClient:
@@ -109,14 +113,14 @@ class SpotifyClient:
                 continue
             # 429 means "not processed", safe to retry any method; 5xx only for reads (a POST may have landed).
             if resp.status_code == 429 and "QUOTA_EXCEEDED" in (getattr(resp, "text", "") or "") and not resp.headers.get("Retry-After"):
-                raise SpotifyRateLimited("daily quota exceeded")  # waiting seconds won't help
+                raise SpotifyRateLimited("daily quota exceeded", retry_after=6 * 3600)  # waiting seconds won't help
             if resp.status_code == 429 and last:
-                raise SpotifyRateLimited(f"still rate limited after {attempt} retries on {path}")
+                raise SpotifyRateLimited(f"still rate limited after {attempt} retries on {path}", retry_after=600)
             if not last and (resp.status_code == 429 or (resp.status_code >= 500 and method == "GET")):
                 backoff = RATE_LIMIT_BACKOFF[min(attempt, len(RATE_LIMIT_BACKOFF) - 1)] if resp.status_code == 429 else 2**attempt
                 delay = float(resp.headers.get("Retry-After") or backoff)
                 if delay > 120:
-                    raise SpotifyRateLimited(f"Spotify asked to wait {delay:.0f}s")  # fail now instead of stalling the job
+                    raise SpotifyRateLimited(f"Spotify asked to wait {delay:.0f}s", retry_after=delay)  # fail now instead of stalling the job
                 logger.warning("Spotify %s on %s %s; retrying in %.0fs", resp.status_code, method, path, delay)
                 time.sleep(delay)
                 continue
