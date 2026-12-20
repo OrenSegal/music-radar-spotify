@@ -14,7 +14,7 @@ Three ways to run it, at no cost beyond Spotify: Spotify requires the owner of a
 | **2. Me and my assistant** | Path 1, plus "make my weekly more adventurous" or "start a techno radar" in Claude or another MCP client | Path 1, plus this repo on your computer | `claude mcp add music-radar -- .venv/bin/music-radar mcp`, and set `"control": {"run_via": "github"}` |
 | **3. Share it** | A public page per radar with the playlist, reasons, RSS and a share button, listed in everyone else's gallery | Path 1 | `music-radar setup --share`, then `"publish": true` on the radars you want public |
 
-Everything else runs on GitHub's free tier: Actions runs the radars, Pages hosts the site and your repo holds the settings. There's no server to run or pay for.
+Everything else runs on GitHub's free tier: Actions runs the radars, Pages hosts the site and your repo holds the settings. There's no server to run or pay for. If you'd rather have one, a free Oracle Cloud server can take over the schedule (see Running on a schedule).
 
 ## How you use it
 
@@ -157,7 +157,20 @@ If the radars run on GitHub Actions, set `"control": {"run_via": "github"}` in t
 
 KEXP and KCRW keep a history, so one scan a day sees the whole week. SomaFM, BBC 6 Music and FIP only show what's playing now. Set `"radio": {"poll_every_hours": 1}` to sample them every hour. That's about 720 short runs a month: free on a public repo, within the free 2,000 minutes on a private one. With the default `commit` state backend it also means a database commit every hour; use `cache` to avoid that. NTS (`nts` or `nts:<genre>`) reads the tracklists of recent shows, so it needs no hourly sampling.
 
-## Running on a schedule (GitHub Actions)
+## Running on a schedule
+
+### Recommended: an Oracle Cloud Always Free server
+
+A small server of your own runs the radars every hour, keeps the history out of git and backs it up nightly. Full guide: [deploy/oracle/README.md](deploy/oracle/README.md).
+
+1. Create an Ubuntu 24.04 instance on Oracle Cloud's Always Free tier (Ampere A1 or the AMD micro) and `ssh` in.
+2. `git clone` this repo and run `sudo bash deploy/oracle/install.sh`.
+3. Fill in `/etc/music-radar/env` with your Spotify credentials and playlist ids.
+4. Set the repo variable `SCHEDULER=oracle` so the workflow stops its hourly runs.
+5. Run `sudo bash /opt/music-radar/deploy/oracle/migrate.sh` to move your history over and start the timer.
+6. `sudo systemctl start music-radar` and check `journalctl -u music-radar`.
+
+### Fallback: GitHub Actions
 
 One workflow ticks hourly and runs each radar whose time has come. It also sends a weekly digest, and alerts you if a radar fails, through ntfy or a Slack/Discord webhook.
 
@@ -181,6 +194,7 @@ music-radar run-due                    # every radar that's due (the workflow us
 music-radar digest --days 30 [--notify]
 music-radar ban artist "Some Band" --days 30
 music-radar export --format csv > radar-history.csv
+music-radar health                     # last run per radar; exits 1 if the hourly run stalled
 music-radar doctor | insights | radars | profile | site | scan
 ```
 
@@ -206,6 +220,10 @@ Everything tunable is in `config/profile.json`. Put your changes in `config/my-p
 - `mode` (`append`, `replace`, `rolling`), `removal_means` (`reject` or `done`)
 - `source_groups`, `max_source_share`, `max_group_share`, `slots`, `freshness`
 - `avoid_radars`, `public`, `publish`, `cover`
+
+## License
+
+The changes in this fork are MIT licensed (see [LICENSE](LICENSE)). The original project was published without a license, so its portions stay under its author's copyright; see [NOTICE.md](NOTICE.md).
 
 ## Tests
 

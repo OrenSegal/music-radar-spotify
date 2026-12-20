@@ -59,8 +59,13 @@ jobs:
         env:
           RADAR: ${{ inputs.radar }}
           HAS_SPOTIFY: ${{ secrets.SPOTIFY_REFRESH_TOKEN != '' }}
+          SCHEDULER: ${{ vars.SCHEDULER }}
+          EVENT: ${{ github.event_name }}
         run: |
-          if [ "$HAS_SPOTIFY" != "true" ]; then
+          if [ "$SCHEDULER" = "oracle" ] && [ "$EVENT" = "schedule" ]; then
+            # The server owns the schedule and the state now; manual runs still work here.
+            echo "radars=" >> "$GITHUB_OUTPUT"
+          elif [ "$HAS_SPOTIFY" != "true" ]; then
             # Fresh copy without secrets yet: stay quiet instead of failing (and emailing) every hour.
             echo "::notice::Spotify secrets not set yet; run 'music-radar setup --github'. Skipping."
             echo "radars=" >> "$GITHUB_OUTPUT"

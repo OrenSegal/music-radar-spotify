@@ -1,0 +1,15 @@
+[Unit]
+Description=Music Radar daily database backup
+OnFailure=music-radar-alert@%n.service
+
+[Service]
+Type=oneshot
+User=radar
+Group=radar
+EnvironmentFile=/etc/music-radar/env
+ExecStart=/bin/bash /opt/music-radar/deploy/oracle/backup.sh
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/music-radar

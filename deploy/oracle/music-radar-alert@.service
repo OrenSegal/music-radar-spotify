@@ -1,0 +1,10 @@
+[Unit]
+Description=Music Radar alert: %i failed
+
+[Service]
+Type=oneshot
+User=radar
+Group=radar
+EnvironmentFile=/etc/music-radar/env
+WorkingDirectory=/opt/music-radar
+ExecStart=/opt/music-radar/.venv/bin/music-radar notify "Music Radar server: %i failed" "See: journalctl -u %i -n 50"

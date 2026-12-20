@@ -1,0 +1,21 @@
+[Unit]
+Description=Music Radar: run every radar that is due
+Wants=network-online.target
+After=network-online.target
+OnFailure=music-radar-alert@%n.service
+
+[Service]
+Type=oneshot
+User=radar
+Group=radar
+EnvironmentFile=/etc/music-radar/env
+WorkingDirectory=/opt/music-radar
+ExecStart=/opt/music-radar/.venv/bin/music-radar run-due
+# Leading "-": a failed site push never marks the radar run as failed.
+ExecStartPost=-/bin/bash /opt/music-radar/deploy/oracle/publish-site.sh
+TimeoutStartSec=40min
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/music-radar
