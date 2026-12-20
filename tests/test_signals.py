@@ -39,6 +39,40 @@ def test_station_adapters_parse_their_feeds(monkeypatch):
     assert signals.fetch_plays("somafm:lush", None, since) == []  # schema change: logged, not raised
 
 
+def test_failed_lookups_are_not_cached(tmp_path, monkeypatch, profile):  # noqa: F811
+    from music_radar.pipeline import similar_to_liked
+
+    store = StateStore(tmp_path / "s.db")
+    store.record_added("weekly", [{"track_id": "t", "track_uri": "u:t", "artist": "Burial", "track_name": "x"}])
+    store.mark_loved({"t"})
+    similar_to_liked(store, profile, 90)  # network stubbed: every lookup fails
+    assert store.cached_tags("mbid:burial", 365) is None
+    monkeypatch.setattr(signals, "artist_mbid", lambda s, n: "mb1")
+    monkeypatch.setattr(signals, "similar_artists", lambda s, m: ["Kode9", "Burial"])
+    assert similar_to_liked(store, profile, 90) == {"kode9": "Burial"}
+    assert store.cached_tags("similar:mb1", 30) == ["Kode9", "Burial"]
+
+
+def test_nts_genre_filter(monkeypatch):
+    ep = lambda path, gid: {"local_date": NOW.strftime("%d %b %Y"), "article": {"path": path},
+                            "genres": [{"id": gid, "name": gid.split("-")[-1].title()}]}
+    data = {"search": {"results": [ep("/shows/a/episodes/1", "electronic-techno"), ep("/shows/b/episodes/2", "rock-classicrock")]},
+            "/shows/a/episodes/1/tracklist": {"results": [{"artist": "DJ", "title": "Cut"}]},
+            "/shows/b/episodes/2/tracklist": {"results": [{"artist": "Band", "title": "Song"}]}}
+    monkeypatch.setattr(signals, "_get", lambda s, url, **k: next(v for key, v in data.items() if key in url))
+    assert [(p.artist, p.station) for p in signals.fetch_plays("nts:techno", None, NOW - timedelta(days=2))] == [("DJ", "nts:techno")]
+
+
+def test_taste_profile_counts_outcomes(ctl):  # noqa: F811
+    ctl.store.record_added("weekly", [{"track_id": "a", "track_uri": "u:a", "artist": "Liked", "track_name": "x", "source_ids": ["pitchfork_albums"]},
+                                      {"track_id": "b", "track_uri": "u:b", "artist": "Gone", "track_name": "y", "source_ids": ["nme"]}])
+    ctl.store.mark_loved({"a"})
+    ctl.store.mark_removed("weekly", {"b"}, by="user")
+    tp = ctl.taste_profile()
+    assert tp["liked_artists"] == [("Liked", 1)] and tp["removed_artists"] == [("Gone", 1)]
+    assert {"source": "nme", "outcome": "removed", "n": 1} in tp["outcomes_by_source"]
+
+
 def test_radio_pool_rewards_more_stations(tmp_path, profile):  # noqa: F811
     store = StateStore(tmp_path / "s.db")
     P = signals.Play

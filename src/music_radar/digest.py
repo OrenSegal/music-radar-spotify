@@ -23,7 +23,7 @@ def build_digest(store: StateStore, profile: dict, days: int = 30) -> dict:
     learning = profile["learning"]
     return {
         "days": days,
-        "runs": len(store.runs_since(days)),
+        "runs": len([r for r in store.runs_since(days) if not r["radar"].startswith("__")]),
         "per_radar": {k: dict(v) for k, v in per_radar.items()},
         "top_artists": Counter(r["artist"] for r in rows if r["artist"]).most_common(10),
         "top_sources": sources.most_common(10),

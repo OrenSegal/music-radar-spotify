@@ -6,7 +6,7 @@ Forked from [nimrodgold/music-radar-spotify](https://github.com/nimrodgold/music
 
 ## Pick a path
 
-Three ways to run it, all free. Each ends with `music-radar doctor`, which checks every piece and says what's missing.
+Three ways to run it, at no cost beyond Spotify: Spotify requires the owner of a developer app to have Premium. Each ends with `music-radar doctor`, which checks every piece and says what's missing.
 
 | | You get | You need | Steps |
 | --- | --- | --- | --- |
@@ -14,7 +14,7 @@ Three ways to run it, all free. Each ends with `music-radar doctor`, which check
 | **2. Me and my assistant** | Path 1, plus "make my weekly more adventurous" or "start a techno radar" in Claude or another MCP client | Path 1, plus this repo on your computer | `claude mcp add music-radar -- .venv/bin/music-radar mcp`, and set `"control": {"run_via": "github"}` |
 | **3. Share it** | A public page per radar with the playlist, reasons, RSS and a share button, listed in everyone else's gallery | Path 1 | `music-radar setup --share`, then `"publish": true` on the radars you want public |
 
-Everything runs on GitHub's free tier: Actions runs the radars, Pages hosts the site and your repo holds the settings. There's no server and nothing to pay for.
+Everything else runs on GitHub's free tier: Actions runs the radars, Pages hosts the site and your repo holds the settings. There's no server to run or pay for.
 
 ## How you use it
 
@@ -61,15 +61,15 @@ music-radar new indie --path indie                  # press coverage, radio as a
 | Path | Outlets | Stations |
 | --- | --- | --- |
 | indie | Pitchfork, Stereogum, DIY, Clash and others | KEXP, BBC 6 Music |
-| electronic | Mixmag, DJ Mag, Inverted Audio, Stamp the Wax, 5 Mag | SomaFM Beat Blender, cliqhop, Lush; FIP |
-| hiphop | HipHopDX, Uproxx | SomaFM Fluid, KCRW |
+| electronic | Mixmag, DJ Mag, Inverted Audio, Stamp the Wax, 5 Mag | NTS (electronic, techno, house shows), SomaFM Beat Blender and cliqhop, FIP |
+| hiphop | HipHopDX, Uproxx | NTS hip hop shows, SomaFM Fluid, KCRW |
 | jazz | London Jazz News | SomaFM Sonic Universe, FIP |
-| experimental | The Quietus | SomaFM Drone Zone, Doomed |
+| experimental | The Quietus | NTS experimental and ambient shows, SomaFM Drone Zone |
 | folk | Aquarium Drunkard, No Depression, Saving Country Music | SomaFM Folk Forward, Boot Liquor |
 | metal | Decibel | SomaFM Metal Detector |
-| global | all outlets | FIP, SomaFM Suburbs of Goa |
+| global | all outlets | FIP, NTS afro and latin shows, SomaFM Suburbs of Goa |
 
-For electronic music, Resident Advisor has no feed and its robots.txt blocks automated access to its API. So that path leans on radio plays and tagged new releases, with Mixmag and DJ Mag for press. Add your own paths under `paths` in the profile.
+For electronic music, I found no public Resident Advisor feed, and its robots.txt disallows its API. So that path leans on NTS show tracklists, other radio and tagged new releases. Mixmag and DJ Mag are in it too, but their feeds are mostly news, so few stories name a release. Add your own paths under `paths` in the profile.
 
 Any radar also gets a bonus for artists on the radio lately, and for artists similar to ones you liked (from ListenBrainz). Set `signals.rotation_weight` and `signals.similar_weight` to 0 to turn those off.
 
@@ -131,7 +131,7 @@ If the radars run on GitHub Actions, set `"control": {"run_via": "github"}` in t
 
 ### Radio history
 
-KEXP and KCRW keep a history, so one scan a day sees the whole week. SomaFM, BBC 6 Music and FIP only show what's playing now. Set `"radio": {"poll_every_hours": 1}` to sample them every hour (about 720 short runs a month: free on a public repo, within the free 2,000 minutes on a private one).
+KEXP and KCRW keep a history, so one scan a day sees the whole week. SomaFM, BBC 6 Music and FIP only show what's playing now. Set `"radio": {"poll_every_hours": 1}` to sample them every hour. That's about 720 short runs a month: free on a public repo, within the free 2,000 minutes on a private one. With the default `commit` state backend it also means a database commit every hour; use `cache` to avoid that. NTS (`nts` or `nts:<genre>`) reads the tracklists of recent shows, so it needs no hourly sampling.
 
 ## Running on a schedule (GitHub Actions)
 

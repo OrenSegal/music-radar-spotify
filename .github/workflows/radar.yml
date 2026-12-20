@@ -102,10 +102,11 @@ jobs:
         id: pages
         if: steps.due.outputs.radars != '' && inputs.dry_run != true && vars.PUBLISH_SITE == 'true'
         uses: actions/configure-pages@v5
+        continue-on-error: true  # Pages not turned on yet: skip the site instead of failing the radar run
 
       - name: Build public site
         id: site
-        if: steps.due.outputs.radars != '' && inputs.dry_run != true && vars.PUBLISH_SITE == 'true'
+        if: steps.pages.outcome == 'success'
         env:
           SPOTIFY_DAILY_PLAYLIST_ID: ${{ secrets.SPOTIFY_DAILY_PLAYLIST_ID }}
           SPOTIFY_WEEKLY_PLAYLIST_ID: ${{ secrets.SPOTIFY_WEEKLY_PLAYLIST_ID }}

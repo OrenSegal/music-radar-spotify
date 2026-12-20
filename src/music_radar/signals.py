@@ -15,7 +15,7 @@ import requests
 
 logger = logging.getLogger(__name__)
 
-UA = "MusicRadarSpotify/0.3 ( https://github.com/OrenSegal/music-radar-spotify )"
+UA = "MusicRadarSpotify/0.3 (self-hosted personal playlist tool)"  # generic: no user or repo identity
 
 
 @dataclass
@@ -28,12 +28,14 @@ class Play:
     release_date: str = ""
 
 
-STATION_NAMES = {"kexp": "KEXP", "kcrw": "KCRW", "fip": "FIP", "bbc6": "BBC 6 Music"}
+STATION_NAMES = {"kexp": "KEXP", "kcrw": "KCRW", "fip": "FIP", "bbc6": "BBC 6 Music", "nts": "NTS"}
 
 
 def station_label(station: str) -> str:
     if station.startswith("somafm:"):
         return f"SomaFM {station.split(':', 1)[1]}"
+    if station.startswith("nts:"):
+        return f"NTS ({station.split(':', 1)[1]})"
     return STATION_NAMES.get(station, station)
 
 
@@ -83,6 +85,25 @@ def fetch_plays(station: str, session: requests.Session, since: datetime) -> lis
             ch = station.split(":", 1)[1]
             for p in (_get(session, f"https://somafm.com/songs/{ch}.json") or {}).get("songs", []):
                 out.append(Play(station, p["artist"], p["title"], p.get("album") or "", _ts(p["date"])))
+        elif station == "nts" or station.startswith("nts:"):
+            # Latest episodes' tracklists; "nts:<genre>" keeps episodes whose genres contain that word.
+            genre = station.split(":", 1)[1].lower() if ":" in station else ""
+            eps = (_get(session, "https://www.nts.live/api/v2/search/episodes", offset=0, limit=60) or {}).get("results", [])
+            taken = 0
+            for ep in eps:
+                genres = " ".join(f"{g.get('id', '')} {g.get('name', '')}" if isinstance(g, dict) else str(g)
+                                 for g in ep.get("genres") or []).lower()  # e.g. {"id": "electronic-techno", "name": "Techno"}
+                if genre and genre not in genres:
+                    continue
+                aired = datetime.strptime(ep["local_date"], "%d %b %Y").replace(tzinfo=timezone.utc)
+                if aired < since - timedelta(days=1):
+                    continue
+                for t in (_get(session, f"https://www.nts.live/api/v2{ep['article']['path']}/tracklist") or {}).get("results", []):
+                    if t.get("artist") and t.get("title"):
+                        out.append(Play(station, t["artist"], t["title"], "", aired + timedelta(hours=12)))
+                taken += 1
+                if taken >= 15:  # shortcut: 15 episodes per scan keeps it to ~16 requests; raise for wider sampling
+                    break
         elif station == "bbc6":
             data = _get(session, "https://rms.api.bbc.co.uk/v2/services/bbc_6music/segments/latest") or {}
             now = datetime.now(timezone.utc)
@@ -110,19 +131,22 @@ def fresh_releases(session: requests.Session, days: int) -> list[dict]:
 
 
 def artist_mbid(session: requests.Session, name: str) -> Optional[str]:
-    """Best MusicBrainz match for an artist name. MusicBrainz allows one request a second."""
-    time.sleep(1.1)
-    data = _get(session, "https://musicbrainz.org/ws/2/artist/", query=f'artist:"{name}"', limit=1, fmt="json") or {}
+    """Best MusicBrainz match: its id, "" when there's no good match, None when the lookup failed (don't cache)."""
+    time.sleep(1.1)  # MusicBrainz allows one request a second
+    data = _get(session, "https://musicbrainz.org/ws/2/artist/", query=f'artist:"{name}"', limit=1, fmt="json")
+    if data is None:
+        return None
     hits = data.get("artists") or []
-    return hits[0]["id"] if hits and hits[0].get("score", 0) >= 90 else None
+    return hits[0]["id"] if hits and hits[0].get("score", 0) >= 90 else ""
 
 
 SIMILAR_ALGO = "session_based_days_7500_session_300_contribution_5_threshold_10_limit_100_filter_True_skip_30"
 
 
-def similar_artists(session: requests.Session, mbid: str, limit: int = 25) -> list[str]:
+def similar_artists(session: requests.Session, mbid: str, limit: int = 25) -> Optional[list[str]]:
+    """Similar artist names, or None when the lookup failed (don't cache)."""
     data = _get(session, "https://labs.api.listenbrainz.org/similar-artists/json", artist_mbids=mbid, algorithm=SIMILAR_ALGO)
-    return [a["name"] for a in (data or [])[:limit] if a.get("name")]
+    return None if data is None else [a["name"] for a in data[:limit] if a.get("name")]
 
 
 

@@ -287,9 +287,11 @@
         "electronic"
       ],
       "stations": [
+        "nts:electronic",
+        "nts:techno",
+        "nts:house",
         "somafm:beatblender",
         "somafm:cliqhop",
-        "somafm:lush",
         "fip"
       ],
       "tags": [
@@ -311,6 +313,7 @@
         "hiphop"
       ],
       "stations": [
+        "nts:hip hop",
         "somafm:fluid",
         "kcrw"
       ],
@@ -344,8 +347,9 @@
         "experimental"
       ],
       "stations": [
-        "somafm:dronezone",
-        "somafm:doomed"
+        "nts:experimental",
+        "nts:ambient",
+        "somafm:dronezone"
       ],
       "tags": [
         "experimental",
@@ -396,6 +400,8 @@
       "lanes": [],
       "stations": [
         "fip",
+        "nts:afro",
+        "nts:latin",
         "somafm:suburbsofgoa"
       ],
       "tags": [

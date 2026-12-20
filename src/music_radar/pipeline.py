@@ -387,13 +387,20 @@ def _radio_pool(store: StateStore, radar: dict) -> list[dict]:
     from .signals import station_label
 
     groups: dict[tuple[str, str], dict] = {}
+    cutoff = (date.today() - timedelta(days=radar["max_release_age_days"])).isoformat()
     for p in store.plays_since(_lookback_days(radar), radar.get("stations") or None):
         g = groups.setdefault((_norm(p["artist"]), _norm(p["title"])), {"artist": p["artist"], "title": p["title"],
-                                                                          "plays": 0, "stations": set()})
+                                                                          "plays": 0, "stations": set(), "released": ""})
         g["plays"] += 1
         g["stations"].add(p["station"])
-    pool = sorted(groups.values(), key=lambda g: (len(g["stations"]), g["plays"]), reverse=True)[: radar["candidate_pool"]]
-    return [{"artist": g["artist"], "title": g["title"], "kind": "single", "score": 2.0 * len(g["stations"]) + 0.5 * g["plays"],
+        g["released"] = max(g["released"], (p.get("release_date") or "")[:10])
+    # A station-reported release date settles age early (KEXP, FIP year); undated plays wait for Spotify's date.
+    groups = {k: g for k, g in groups.items() if not g["released"] or len(g["released"]) < 10 and g["released"] >= cutoff[:4]
+              or g["released"] >= cutoff}
+    for g in groups.values():
+        g["score"] = 2.0 * len(g["stations"]) + 0.5 * g["plays"] + (2.0 if len(g["released"]) == 10 else 0.0)
+    pool = sorted(groups.values(), key=lambda g: g["score"], reverse=True)[: radar["candidate_pool"]]
+    return [{"artist": g["artist"], "title": g["title"], "kind": "single", "score": g["score"],
              "sources": [f"radio:{s}" for s in sorted(g["stations"])],
              "why": [f"played {g['plays']}x on {', '.join(station_label(s) for s in sorted(g['stations']))}"]} for g in pool]
 
@@ -425,11 +432,12 @@ def _fresh_pool(radar: dict, articles: list[Article]) -> list[dict]:
     for r in fresh_releases(requests.Session(), max(1, round(_lookback_days(radar)))):
         kind = _LB_KINDS.get(r.get("release_group_primary_type") or "", "")
         tags = [t.lower() for t in r.get("release_tags") or []]
-        hits = [t for t in tags if any(w in t for w in want)] if want else tags[:3]
+        hits = [w for w in want if any(w in t for t in tags)] if want else tags[:3]  # distinct wanted tags, not tag spam
         if kind not in radar["release_kinds"] or (want and not hits):
             continue
         outlets = covered.get(_norm(r["artist_credit_name"]), set())
-        score = 1.0 + 0.5 * len(hits) + 2.0 * len(outlets) + min(2.0, (r.get("listen_count") or 0) / 50)
+        # Corroboration (press, listeners) ranks above tag fit; tag fit only breaks ties.
+        score = 1.0 + 3.0 * len(outlets) + min(3.0, (r.get("listen_count") or 0) / 20) + 0.25 * min(len(hits), 2)
         pool.append((score, r, kind, hits, outlets))
     pool.sort(key=lambda x: x[0], reverse=True)
     return [{"artist": r["artist_credit_name"], "title": r["release_name"], "kind": kind, "score": score,
@@ -447,10 +455,13 @@ def similar_to_liked(store: StateStore, profile: dict, days: int) -> dict[str, s
     if not cfg.get("enabled", True):
         return {}
     session, out = requests.Session(), {}
-    for liked in sorted(store.loved_artists(days))[: cfg.get("max_seeds", 8)]:
+    display = sorted({r["artist"] for r in store.loved_rows(days) if r.get("artist")})  # keeps capitalization for why lines
+    for liked in display[: cfg.get("max_seeds", 8)]:
         mbid = store.cached_tags(f"mbid:{_norm(liked)}", 365)
         if mbid is None:
             found = artist_mbid(session, liked)
+            if found is None:
+                continue  # lookup failed: try again next run instead of caching a miss
             mbid = [found] if found else []
             store.cache_tags(f"mbid:{_norm(liked)}", mbid)
         if not mbid:
@@ -458,6 +469,8 @@ def similar_to_liked(store: StateStore, profile: dict, days: int) -> dict[str, s
         sims = store.cached_tags(f"similar:{mbid[0]}", 30)
         if sims is None:
             sims = similar_artists(session, mbid[0])
+            if sims is None:
+                continue
             store.cache_tags(f"similar:{mbid[0]}", sims)
         for s in sims:
             out.setdefault(_norm(s), liked)

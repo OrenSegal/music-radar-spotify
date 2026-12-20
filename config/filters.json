@@ -67,6 +67,7 @@
     "\\b(?:listener|readers?)'?\\s+poll\\b|\\bpoll\\s+results\\b",
     "\\bround[-\\s]?up\\b",
     "\\bmidnight\\s+in\\s+a\\s+perfect\\s+world\\b",
+    "\\bthis\\s+weekend\\s+in\\b",
     "\\ba[-–]z\\s+of\\b",
     "\\beditor'?s\\s+picks\\b",
     "\\btour\\s+news\\b",

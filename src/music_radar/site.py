@@ -150,8 +150,8 @@ GALLERY_JS = """<script>
 (async () => {
   const box = document.getElementById("gallery"), topic = box.dataset.topic, me = location.origin + location.pathname;
   try {
-    const r = await fetch("https://api.github.com/search/repositories?q=topic:" + encodeURIComponent(topic) + "&sort=updated&per_page=30");
-    const items = ((await r.json()).items || []).filter(x => x.homepage && !me.startsWith(x.homepage.replace(/\\/$/, "")));
+    const r = await fetch("https://api.github.com/search/repositories?q=topic:" + encodeURIComponent(topic) + "+fork:true&sort=updated&per_page=30");
+    const items = ((await r.json()).items || []).filter(x => /^https:\\/\\//.test(x.homepage || "") && !me.startsWith(x.homepage.replace(/\\/$/, "")));
     if (!items.length) { box.textContent = "No other public radars yet. Make one and it shows up here."; return; }
     const ul = document.createElement("ul");
     for (const x of items) { const li = document.createElement("li"), a = document.createElement("a");
