@@ -20,8 +20,7 @@ logger = logging.getLogger(__name__)
 
 _DEFAULT_HEADERS = {
     "User-Agent": (
-        "Mozilla/5.0 (compatible; MusicRadarSpotify/0.1; "
-        "+https://github.com/OrenSegal/music-radar-spotify)"
+        "Mozilla/5.0 (compatible; MusicRadarSpotify/0.2)"
     ),
     "Accept": "application/rss+xml, application/atom+xml, application/xml, text/html;q=0.9, */*;q=0.8",
 }
@@ -149,10 +148,14 @@ def fetch_kexp_read(source: FeedSource, session: requests.Session, timeout: int 
     return articles
 
 
-def fetch_source(source: FeedSource, session: Optional[requests.Session] = None, timeout: int = 15) -> list[Article]:
+def fetch_source(
+    source: FeedSource, session: Optional[requests.Session] = None, timeout: int = 15, user_agent: Optional[str] = None
+) -> list[Article]:
     own_session = session is None
     sess = session or requests.Session()
     sess.headers.update(_DEFAULT_HEADERS)
+    if user_agent:
+        sess.headers["User-Agent"] = user_agent
     try:
         if source.kind == "rss":
             return fetch_rss(source, sess, timeout=timeout)
@@ -174,6 +177,7 @@ def fetch_all_sources(
     sources: list[FeedSource],
     timeout: int = 15,
     max_workers: int = 6,
+    user_agent: Optional[str] = None,
 ) -> list[Article]:
     """Fetch all configured feeds concurrently (each worker uses its own Session for thread safety)."""
     if not sources:
@@ -181,7 +185,7 @@ def fetch_all_sources(
     workers = max(1, min(max_workers, len(sources)))
     all_articles: list[Article] = []
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        future_map = {pool.submit(fetch_source, src, None, timeout): src for src in sources}
+        future_map = {pool.submit(fetch_source, src, None, timeout, user_agent): src for src in sources}
         for future in as_completed(future_map):
             src = future_map[future]
             try:

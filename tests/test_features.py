@@ -139,3 +139,28 @@ def test_triage_skip_ban_like(env, monkeypatch):  # noqa: F811
     assert [i for i, _ in fake.playlist] == ["beta"] and saved == ["u:beta"]
     bans = StateStore(settings.db_path).active_bans()
     assert bans == {"track": {"alpha"}, "artist": {"gamma"}}
+
+
+def test_bad_schedule_fails_at_load(tmp_path):
+    import json
+
+    import pytest
+
+    from music_radar.config import ROOT_DIR
+    from music_radar.profile import load_profile
+
+    for bad in ({"tz": "Mars/Base"}, {"days": ["someday"]}, {"hour": 24}):
+        f = tmp_path / "bad.json"
+        f.write_text(json.dumps({"radars": {"weekly": {"schedule": bad}}}))
+        with pytest.raises(ValueError):
+            load_profile(ROOT_DIR / "config" / "profile.json", f)
+
+
+def test_liked_then_removed_is_not_a_rejection(tmp_path):
+    store = StateStore(tmp_path / "s.db")
+    store.record_added("weekly", [{"track_id": f"t{i}", "artist": f"A{i}", "source_ids": ["src"]} for i in range(5)])
+    store.mark_loved({"t0"})
+    store.reconcile("weekly", {"t1", "t2", "t3", "t4"})
+    assert store.user_rejected_artists(30) == set()
+    assert store.rejected_track_ids(30) == set()
+    assert store.source_feedback(30) == {"src": (5, 0, 1)}

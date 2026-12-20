@@ -71,7 +71,10 @@ def scan_and_store(settings: AppSettings, profile: Optional[dict] = None) -> tup
     filter_cfg = load_filters(settings.filters_path)
     store = StateStore(settings.db_path)
 
-    raw_articles = fetch_all_sources(feeds)
+    http = (profile or {}).get("http", {})
+    raw_articles = fetch_all_sources(
+        feeds, timeout=http.get("timeout", 15), max_workers=http.get("max_workers", 6), user_agent=http.get("user_agent") or None
+    )
     kept: list[Article] = []
     exempt: list[Article] = []
 

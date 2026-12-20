@@ -35,7 +35,8 @@
     ],
     "limit": 25,
     "window_days": 2,
-    "user_agent": "MusicRadarSpotify/0.2 (+https://github.com/OrenSegal/music-radar-spotify)"
+    "user_agent": "",
+    "_doc": "Leave user_agent blank for a generic one, or add your contact per MusicBrainz's API etiquette."
   },
   "storage": {
     "keep_article_days": 60
@@ -112,6 +113,12 @@
     "block": [],
     "min_tag_count": 10,
     "cache_days": 30
+  },
+  "http": {
+    "_doc": "Feed fetching. Leave user_agent blank for a generic one; MusicBrainz asks for contact details, which you can add in musicbrainz.user_agent, e.g. 'MyRadar/1.0 ( you@example.com )'.",
+    "user_agent": "",
+    "timeout": 15,
+    "max_workers": 6
   },
   "radars": {
     "daily": {

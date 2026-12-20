@@ -59,7 +59,8 @@ jobs:
             echo "radars=$RADAR" >> "$GITHUB_OUTPUT"
           else
             # Standard library only: no dependency install on the hourly ticks that have nothing to do.
-            echo "radars=$(PYTHONPATH=src python -m music_radar.schedule)" >> "$GITHUB_OUTPUT"
+            due=$(PYTHONPATH=src python -m music_radar.schedule)  # assignment fails the step if the scheduler crashes
+            echo "radars=$due" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Install dependencies

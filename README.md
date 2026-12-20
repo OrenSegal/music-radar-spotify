@@ -59,6 +59,7 @@ The override is deep-merged, so you only write what changes. Presets are just th
 - **`learning`**: how much a source's weight shifts with how its picks fare. `learn_from_likes` checks which radar tracks you saved to Liked Songs.
 - **`familiarity`**: the comfort-vs-discovery dial. Artists you already play (your Spotify top artists and saved tracks) get `known_artist_weight` added: negative favours new names, positive keeps the drop anchored. They also count as anchors for `slots`.
 - **`affinity`**: playlists whose artists you trust. Those artists get a boost and a "matches playlist Dana's mix" reason, and a track featuring one of them (or one of your known artists) as a collaborator gets "via collaborator X".
+- **`http`**: feed timeout, parallel workers and User-Agent. Requests use a generic client name unless you set one; MusicBrainz asks for contact details, which go in `musicbrainz.user_agent`.
 - **`genres`**: boost or block by Last.fm artist tag, for example `{"boost": {"shoegaze": 1.5}, "block": ["christmas"]}`. Needs `LASTFM_API_KEY`; tags are cached for 30 days.
 
 ## How it learns
@@ -163,6 +164,7 @@ One workflow, `.github/workflows/radar.yml`, ticks hourly. It checks which radar
   - `RUN_SUMMARY=true` for a per-run summary
 - **State:** with `commit`, `data/music_radar.db` is committed after each run. It holds your ledger, likes and bans, so on a public repo anyone can read it. With `cache`, the database lives in the Actions cache and never enters git. The hourly restore keeps the cache from expiring, but if the cache is ever lost, learning starts over. Run summaries list track names and show in run logs, which are public on a public repo.
 - **Fresh fork:** scheduled workflows stay off until you enable them under the **Actions** tab.
+- **Cost and upkeep:** each hourly tick is billed as at least one minute, so about 720 minutes a month plus the real runs. That's free on a public repo and fits in the 2,000 free minutes of a private one. GitHub turns off scheduled workflows on a public repo after 60 days without repository activity. The `commit` backend counts as activity; with `cache` on a public repo you may need to re-enable the workflow every couple of months.
 
 ## Tests
 

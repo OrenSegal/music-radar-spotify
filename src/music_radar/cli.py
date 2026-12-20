@@ -169,7 +169,8 @@ def main(argv: list[str] | None = None) -> int:
         for name in due:
             try:
                 result = run_radar(settings, profile, name, dry_run=args.dry_run, refresh_feeds=not fetched)
-                fetched = True  # one feed scan serves every radar in this run
+                # one feed scan serves every press radar in this run; playlists radars don't scan
+                fetched = fetched or radar_settings(profile, name)["type"] in ("press", "albums")
                 _append_summary(args.summary, result)
                 _print(result)
             except Exception:  # one broken radar must not block the others

@@ -96,8 +96,10 @@ class SpotifyClient:
                 resp.raise_for_status()  # daily quota: waiting seconds won't help
             if not last and (resp.status_code == 429 or (resp.status_code >= 500 and method == "GET")):
                 delay = float(resp.headers.get("Retry-After") or 2**attempt)
+                if delay > 120:
+                    resp.raise_for_status()  # long ban window: fail now instead of stalling the job
                 logger.warning("Spotify %s on %s %s; retrying in %.0fs", resp.status_code, method, path, delay)
-                time.sleep(min(delay, 60))
+                time.sleep(delay)
                 continue
             resp.raise_for_status()
             return resp.json() if resp.content else {}  # may be a list (e.g. /me/library/contains)

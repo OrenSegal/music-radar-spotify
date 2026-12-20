@@ -14,7 +14,7 @@ import requests
 logger = logging.getLogger(__name__)
 
 MB_RELEASE_GROUP_URL = "https://musicbrainz.org/ws/2/release-group/"
-MB_USER_AGENT = "MusicRadarSpotify/0.2 (+https://github.com/OrenSegal/music-radar-spotify)"
+MB_USER_AGENT = "MusicRadarSpotify/0.2"  # add contact details via profile musicbrainz.user_agent
 
 INDIE_ALT_TAGS = (
     "indie",

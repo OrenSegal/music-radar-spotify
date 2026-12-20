@@ -299,7 +299,7 @@ class StateStore:
         cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT track_id FROM radar_tracks WHERE removed_by = 'user' AND removed_at >= ?", (cutoff,)
+                "SELECT track_id FROM radar_tracks WHERE removed_by = 'user' AND loved = 0 AND removed_at >= ?", (cutoff,)
             ).fetchall()
         return {r["track_id"] for r in rows}
 
@@ -325,7 +325,7 @@ class StateStore:
         cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT artist FROM radar_tracks WHERE removed_by = 'user' AND removed_at >= ?", (cutoff,)
+                "SELECT artist FROM radar_tracks WHERE removed_by = 'user' AND loved = 0 AND removed_at >= ?", (cutoff,)
             ).fetchall()
         return {r["artist"].lower() for r in rows if r["artist"]}
 
@@ -342,7 +342,8 @@ class StateStore:
         for r in rows:
             for sid in json.loads(r["source_ids_json"] or "[]"):
                 c = out.setdefault(sid, [0, 0, 0])
-                c[1 if r["removed_by"] == "user" else 0] += 1
+                # Liked then removed = done listening, not a rejection.
+                c[1 if r["removed_by"] == "user" and not r["loved"] else 0] += 1
                 c[2] += 1 if r["loved"] else 0
         return {k: (v[0], v[1], v[2]) for k, v in out.items()}
 
