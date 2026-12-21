@@ -88,9 +88,10 @@ def main(argv: list[str] | None = None) -> int:
 
     p_run = sub.add_parser("run", help="Run any radar defined in the profile")
     p_run.add_argument("radar", help="Radar name (see 'radars')")
-    add_run_flags(p_run)
-    for name in LEGACY_COMMANDS:
-        add_run_flags(sub.add_parser(name, help=f"Shortcut for 'run {name}'"))
+    shortcuts = [sub.add_parser(name, help=f"Shortcut for 'run {name}'") for name in LEGACY_COMMANDS]
+    for p in [p_run, *shortcuts]:
+        add_run_flags(p)
+        p.add_argument("--adopt", action="store_true", help="Hand every track on the playlist to the radar, yours included, so it may replace them")
 
     p_due = sub.add_parser("run-due", help="Run every radar whose schedule slot is due (used by the hourly workflow)")
     add_run_flags(p_due)
@@ -242,7 +243,8 @@ def main(argv: list[str] | None = None) -> int:
         from .spotify import SpotifyRateLimited
 
         try:
-            result = run_radar(settings, profile, name, dry_run=args.dry_run, refresh_feeds=not args.no_fetch)
+            result = run_radar(settings, profile, name, dry_run=args.dry_run, refresh_feeds=not args.no_fetch,
+                               adopt=args.adopt)
         except SpotifyRateLimited as exc:
             until = store.set_cooldown(exc.retry_after or 600)
             print(f"Spotify rate limit: {exc}. Playlist left as it was; scheduled runs resume after {until}.", file=sys.stderr)

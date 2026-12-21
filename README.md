@@ -189,6 +189,7 @@ One workflow ticks hourly and runs each radar whose time has come. It also sends
 music-radar ui                         # three sliders per radar
 music-radar mcp                        # assistant server (stdio)
 music-radar run weekly [--dry-run]     # refresh one radar now
+music-radar run weekly --adopt         # and let it replace every track on the playlist, yours too
 music-radar triage weekly              # go through picks one by one before they're written
 music-radar run-due                    # every radar that's due (the workflow uses this)
 music-radar digest --days 30 [--notify]
@@ -203,7 +204,8 @@ music-radar doctor | insights | radars | profile | site | scan
 - `--dry-run` and assistant previews write nothing.
 - A run that finds nothing leaves the playlist alone.
 - If you edit the playlist while a run is working, that run backs off and the next one retries.
-- Your own tracks survive refreshes. Clearing a playlist is treated as a reset, not as a rejection of every artist.
+- Your own tracks survive refreshes, and so does everything that was on a playlist before the radar's first run there. If those tracks are the radar's own older picks (you lost its history, say), run `music-radar run <radar> --adopt` once. That hands it every track on the playlist, including ones you added.
+- Clearing a playlist is treated as a reset, not as a rejection of every artist.
 - Spotify rate limits are respected, and one broken feed or radar doesn't stop the rest.
 
 ## Limits on Spotify's Personal tier

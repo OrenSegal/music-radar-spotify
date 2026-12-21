@@ -784,8 +784,8 @@ def plan_playlist(
 ) -> dict:
     """Return {"write": None|"add"|"replace", "uris", "add", "remove", "pinned"}.
 
-    adopt=True (first run, no ledger yet) treats every existing track as ours, so the previous
-    drop is not mistaken for user pins.
+    Tracks missing from `ours` were put there by someone else and stay. adopt=True (only when the user
+    asks for it) treats every existing track as ours, so a drop made before the ledger can be replaced.
     """
     current_ids = [i for i, _ in current]
     current_set = set(current_ids)
@@ -818,6 +818,9 @@ def plan_playlist(
     target_ids = [i for i, _ in target]
     if target_ids == current_ids:
         return none
+    if target_ids[: len(current_ids)] == current_ids:  # nothing leaves: append, so a failed call can't lose tracks
+        added = target[len(current):]
+        return {**none, "write": "add", "uris": [u for _, u in added], "add": [i for i, _ in added]}
     target_set = set(target_ids)
     return {
         **none,
@@ -857,8 +860,12 @@ def run_radar(
     dry_run: bool = False,
     refresh_feeds: bool = True,
     decide: Optional[Callable[[list[Pick], SpotifyClient, StateStore], list[Pick]]] = None,
+    adopt: bool = False,
 ) -> dict:
-    """Run one radar. `decide` (used by 'cli triage') can drop or reorder picks before anything is written."""
+    """Run one radar. `decide` (used by 'cli triage') can drop or reorder picks before anything is written.
+
+    `adopt` hands every track already on the playlist to the radar, which may then replace it.
+    """
     radar = radar_settings(profile, name)
     is_press = radar["type"] in ("press", "albums", "seed", "radio", "fresh", "scene")  # radio and fresh scan too: plays, coverage
     if refresh_feeds and is_press:
@@ -951,10 +958,10 @@ def run_radar(
     current_ids = {i for i, _ in current}
     # A different playlist than last time: the ledger describes the old one, so start over.
     switched = bool(known_id) and known_id != playlist_id
-    adopt = switched or not store.has_history(name)
+    first_run = switched or not store.has_history(name)
     # Read what the user removed before selecting, so a just-deleted track can't come straight back.
     active = store.active_track_ids(name)
-    gone = set() if adopt or not playlist_id else active - current_ids
+    gone = set() if first_run or not playlist_id else active - current_ids
     if radar.get("removal_means") == "done":
         gone = set()  # removing a track here means "heard it", not "not for me"
     if len(active) >= 5 and len(gone) / len(active) >= mem.get("mass_removal_ratio", 0.8):
@@ -962,7 +969,7 @@ def run_radar(
     if not dry_run:
         if switched:
             store.mark_removed(name, active, by="reset")
-        elif not adopt:
+        elif not first_run:
             store.reconcile(
                 name, current_ids, mem.get("mass_removal_ratio", 0.8),
                 by="done" if radar.get("removal_means") == "done" else "user",
@@ -1006,10 +1013,11 @@ def run_radar(
     if decide is not None:
         selected = decide(selected, spotify, store)
 
+    ours = set() if first_run else store.active_track_ids(name)
     plan = plan_playlist(
         radar["mode"],
         current,
-        store.active_track_ids(name),
+        ours,
         [(p.match.track_id, p.match.track_uri) for p in selected],
         preserve_user_tracks=radar["preserve_user_tracks"],
         adopt=adopt,
@@ -1062,7 +1070,7 @@ def run_radar(
         ],
     )
     if adopt:
-        kept_existing = [i for i in current_ids if i not in plan["remove"]]
+        kept_existing = [i for i in current_ids - ours if i not in plan["remove"]]
         uri_of = dict(current)
         store.record_added(name, [{"track_id": i, "track_uri": uri_of[i], "why": "adopted from existing playlist"} for i in kept_existing])
     store.mark_removed(name, set(plan["remove"]), by="radar")
