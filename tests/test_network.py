@@ -104,7 +104,8 @@ def test_new_playlist_waits_for_approval(env, tmp_path):  # noqa: F811
     res = run_radar(settings, prof, "weekly", refresh_feeds=False)
     assert res["awaiting_approval"] and res["mode"] == "dry_run" and created == []
     store = StateStore(settings.db_path)
-    prof["radars"]["weekly"]["schedule"] = {"tz": "UTC", "days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], "hour": 0}
+    prof["radars"]["weekly"]["schedule"] = {"tz": "UTC", "days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+                                           "hour": datetime.now(timezone.utc).hour}
     assert "weekly" not in effective_due(prof, store)
     prof["radars"]["weekly"]["approved"] = True
     assert "weekly" in effective_due(prof, store)
