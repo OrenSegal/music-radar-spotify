@@ -2,7 +2,7 @@
 
 Spotify playlists built from what music outlets are covering, shaped by what you keep, like and skip. You use it from Spotify itself, from your assistant, or from one small page with three sliders.
 
-Forked from [nimrodgold/music-radar-spotify](https://github.com/nimrodgold/music-radar-spotify).
+Based on `nimrodgold/music-radar-spotify` by nimrodgold, which isn't public now. Only the changes made here are MIT licensed; see [License](#license).
 
 ## Pick a path
 
@@ -223,7 +223,7 @@ Everything tunable is in `config/profile.json`. Put your changes in `config/my-p
 
 ## License
 
-The changes in this fork are MIT licensed (see [LICENSE](LICENSE)). The original project was published without a license, so its portions stay under its author's copyright; see [NOTICE.md](NOTICE.md).
+The changes made in this repository are MIT licensed (see [LICENSE](LICENSE)). The code it started from has no license and stays under its author's copyright. Parts of it are still here, so the repository as a whole is not MIT licensed, even though GitHub labels it that way. [NOTICE.md](NOTICE.md) lists the files.
 
 ## Tests
 
