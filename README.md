@@ -179,7 +179,7 @@ One workflow ticks hourly and runs each radar whose time has come. It also sends
   - `STATE_BACKEND=cache` keeps your history out of git.
   - `RUN_SUMMARY=true` adds a summary to each run.
   - `PUBLISH_SITE=true` deploys the site to GitHub Pages.
-- **State:** the default backend commits `data/music_radar.db` (your likes, removals and bans) to the repo. On a public repo, use `cache` or make the repo private. The cache backend makes no commits, so GitHub may switch off the schedule after 60 days without other activity in the repo.
+- **State:** the default backend commits `data/music_radar.db` (your likes, removals and bans) to the repo. On a public repo, use `cache` or make the repo private. The cache backend makes no commits, so GitHub may switch off the schedule after 60 days without other activity in the repo. The database belongs to the repository that wrote it: a copy made from the template moves the file it came with aside and starts its own, so new playlists wait for your approval.
 - **Cost:** about 720 billed minutes a month on a private repo, within the free 2,000. Free on public repos.
 - **Fresh fork:** turn on workflows in the Actions tab.
 
