@@ -5,8 +5,12 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import sqlite3
+import subprocess
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
@@ -18,6 +22,28 @@ def _ban_key(kind: str, value: str) -> str:
 
 
 logger = logging.getLogger(__name__)
+
+# (name, GitHub repository id) for databases written before they recorded an owner: only this repository's
+# file was ever handed out, through the template. The id still matches after a rename.
+UNSTAMPED_OWNER = ("OrenSegal/music-radar-spotify", "1503850990")
+
+
+@lru_cache(maxsize=1)
+def origin_repo() -> str:
+    """owner/name of this checkout's origin remote. gh's own default can point at an upstream (even a deleted one)."""
+    try:
+        url = subprocess.run(["git", "remote", "get-url", "origin"], capture_output=True, text=True,
+                             cwd=Path(__file__).resolve().parents[2]).stdout.strip()
+    except OSError:  # git isn't installed
+        return ""
+    m = re.search(r"github\.com[:/]([^/]+/[^/]+?)(?:\.git)?$", url)
+    return m.group(1) if m else ""
+
+
+def current_owner() -> tuple[str, str]:
+    """(owner/name, repository id) this checkout belongs to. GitHub Actions sets both; elsewhere the id is unknown."""
+    repo = os.getenv("GITHUB_REPOSITORY", "").strip()
+    return (repo, os.getenv("GITHUB_REPOSITORY_ID", "").strip()) if repo else (origin_repo(), "")
 
 
 def resolve_playlist_id(radar: dict, name: str, store: StateStore) -> str:
@@ -46,6 +72,7 @@ class StateStore:
     def __init__(self, db_path: Path) -> None:
         self.db_path = db_path
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._set_aside_foreign_state()
         self._init_db()
 
     def _connect(self) -> sqlite3.Connection:
@@ -53,8 +80,34 @@ class StateStore:
         conn.row_factory = sqlite3.Row
         return conn
 
+    def _tables(self, conn: sqlite3.Connection) -> set[str]:
+        return {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+
+    def _set_aside_foreign_state(self) -> None:
+        """A template copy starts with the original's database. Its playlist ids, history and bans aren't ours to use,
+        so move the file out of the way and start fresh."""
+        if not self.db_path.exists():
+            return
+        with closing(self._connect()) as conn:
+            tables = self._tables(conn)
+            if not tables:
+                return
+            repo, repo_id = conn.execute("SELECT repo, repo_id FROM state_owner").fetchone() if "state_owner" in tables else UNSTAMPED_OWNER
+        name, current_id = current_owner()
+        if not repo or repo.lower() == name.lower() or (repo_id and repo_id == current_id):
+            return
+        if not name:  # can't tell whose checkout this is: stop rather than guess
+            raise RuntimeError(f"{self.db_path} was written by {repo}, and this checkout has no GitHub remote to compare it with. "
+                               "Set GITHUB_REPOSITORY=owner/name, or delete the file to start fresh.")
+        aside = self.db_path.with_name(f"{self.db_path.stem}.{repo.replace('/', '-')}{self.db_path.suffix}")
+        self.db_path.replace(aside)
+        logger.warning("State in %s was written by %s, not %s; moved it to %s and starting fresh",
+                       self.db_path, repo, name, aside.name)
+
     def _init_db(self) -> None:
         with self._connect() as conn:
+            if not self._tables(conn):  # only a new file is stamped, so opening existing state never changes it
+                conn.execute("CREATE TABLE IF NOT EXISTS state_owner AS SELECT ? AS repo, ? AS repo_id", current_owner())
             # WAL lets readers (doctor, ui, backups) work during a run. Opt-in (the server sets it): it rewrites the
             # file header, which would dirty the copy git tracks for the Actions fallback.
             if os.getenv("SQLITE_WAL") == "1":

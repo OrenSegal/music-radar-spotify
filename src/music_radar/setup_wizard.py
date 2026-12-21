@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import http.server
-import re
 import shutil
 import subprocess
 import threading
@@ -13,6 +12,7 @@ from pathlib import Path
 from typing import Optional
 
 from .spotify import build_auth_url, exchange_code_for_tokens
+from .storage import origin_repo
 
 
 def update_env_file(path: Path, values: dict[str, str]) -> None:
@@ -63,13 +63,6 @@ def wait_for_code(redirect_uri: str, timeout: int = 300) -> Optional[str]:
     t.join(timeout)
     server.server_close()
     return box.get("code")
-
-
-def origin_repo() -> str:
-    """owner/name of the origin remote. gh's own default can point at an upstream (even a deleted one)."""
-    url = subprocess.run(["git", "remote", "get-url", "origin"], capture_output=True, text=True).stdout.strip()
-    m = re.search(r"github\.com[:/]([^/]+/[^/]+?)(?:\.git)?$", url)
-    return m.group(1) if m else ""
 
 
 def set_github_secrets(values: dict[str, str]) -> list[str]:

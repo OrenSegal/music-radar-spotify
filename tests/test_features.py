@@ -10,7 +10,7 @@ from music_radar.digest import build_digest, digest_markdown
 from music_radar.pipeline import Pick, learned_source_multipliers, run_radar, select_picks, summary_markdown
 from music_radar.profile import radar_settings
 from music_radar.schedule import due_radars, last_occurrence
-from music_radar.storage import StateStore
+from music_radar.storage import UNSTAMPED_OWNER, StateStore
 
 from test_radar import _match, profile  # noqa: F401  (fixture)
 from test_run_radar import env  # noqa: F401  (fixture)
@@ -117,7 +117,8 @@ def test_seed_playlist_radar_and_playlist_id_map(env, monkeypatch):  # noqa: F81
     assert result["selected"][0]["artist"] == "Two" and "in Dana, Sam" in result["selected"][0]["why"]
 
 
-def test_old_database_gets_loved_column(tmp_path):
+def test_old_database_gets_loved_column(tmp_path, monkeypatch):
+    monkeypatch.setenv("GITHUB_REPOSITORY", UNSTAMPED_OWNER[0])  # an old file has no owner recorded
     db = tmp_path / "old.db"
     with sqlite3.connect(db) as conn:
         conn.execute("CREATE TABLE radar_tracks (radar TEXT, track_id TEXT, added_at TEXT, removed_by TEXT, PRIMARY KEY (radar, track_id))")
